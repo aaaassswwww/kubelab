@@ -6,14 +6,17 @@ KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。�
 
 ## 目录
 
-| 路径 | 用途 |
-| --- | --- |
-| `platform/` | FastAPI 平台、Jinja2 页面和 Kubernetes 集成 |
-| `examples/store/product/` | 商品服务 |
-| `examples/store/inventory/` | 库存服务 |
-| `examples/store/order/` | 订单服务及简易下单页面 |
-| `docs/` | 接口和资源约定 |
-| `scripts/` | 演示负载等脚本 |
+| 路径 | 主要负责人 | 用途 |
+| --- | --- | --- |
+| `platform/app/ui/`、`platform/app/templates/` | 组员 1 | 平台页面、表单和页面交互 |
+| `platform/app/cluster/` | 组员 2 | 集群连接、Deployment、Service、Pod 和节点的基础操作及删除 |
+| `platform/app/automation/` | 组员 3 | HPA、一键部署商城、失败重试和应用访问入口 |
+| `examples/store/product/`、`examples/store/inventory/` | 组员 4 | 商品与库存服务及镜像 |
+| `examples/store/order/` | 组员 5 | 订单服务、跨服务调用和简易下单页面 |
+| `scripts/` | 组员 4 | 商品服务的演示负载脚本 |
+| `docs/interfaces.md` | 组员 4、5 共同维护 | 三个商城服务的接口契约；组员 3 参与确认部署参数 |
+
+`platform/app/main.py` 是平台的共同入口；需要接入新模块时由相关负责人协调修改。平台依赖文件和项目说明也由相关负责人共同维护。目录负责人负责实现和检查对应功能，跨模块联调由涉及的组员共同完成。
 
 ## 本地运行平台
 
