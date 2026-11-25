@@ -96,6 +96,17 @@ class ManagedResources:
         require_managed(deployment, "Deployment")
         return deployment
 
+    def service(self, name: str) -> client.V1Service:
+        service = self.core.read_namespaced_service(name, self.namespace, _request_timeout=REQUEST_TIMEOUT)
+        require_managed(service, "Service")
+        return service
+
+    def list_services(self) -> list[client.V1Service]:
+        result = self.core.list_namespaced_service(
+            self.namespace, label_selector=f"{MANAGED_BY}={MANAGER}", _request_timeout=REQUEST_TIMEOUT,
+        )
+        return result.items
+
     def ensure_namespace(self) -> None:
         try:
             namespace = self.core.read_namespace(self.namespace, _request_timeout=REQUEST_TIMEOUT)
