@@ -78,15 +78,9 @@ class ManagedResources:
         self.metrics = client.CustomObjectsApi(api_client)
 
     def list_deployments(self) -> list[client.V1Deployment]:
-        try:
-            result = self.apps.list_namespaced_deployment(
-                self.namespace, label_selector=f"{MANAGED_BY}={MANAGER}",
-                _request_timeout=REQUEST_TIMEOUT,
-            )
-        except ApiException as error:
-            if error.status == 404:
-                return []
-            raise
+        result = self.apps.list_namespaced_deployment(
+            self.namespace, label_selector=f"{MANAGED_BY}={MANAGER}", _request_timeout=REQUEST_TIMEOUT,
+        )
         return sorted(result.items, key=lambda item: item.metadata.name)
 
     def deployment(self, name: str) -> client.V1Deployment:

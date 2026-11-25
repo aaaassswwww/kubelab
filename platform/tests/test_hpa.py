@@ -64,6 +64,9 @@ class HpaControllerTests(unittest.TestCase):
         self.resources.metrics.list_namespaced_custom_object.side_effect = ApiException(status=503)
         self.assertEqual(self.controller.status(self.deployment).state, "暂未生效")
         self.assertIn("metrics-server", self.controller.metrics_warning())
+        self.assertFalse(self.controller.configure(self.deployment, HpaConfig(), keep_existing=True))
+        self.resources.autoscaling.patch_namespaced_horizontal_pod_autoscaler.assert_not_called()
+        self.resources.apps.patch_namespaced_deployment.assert_not_called()
 
         self.assertFalse(self.controller.configure(self.deployment, HpaConfig(2, 5, 120)))
         patch = self.resources.autoscaling.patch_namespaced_horizontal_pod_autoscaler.call_args.args[2]
