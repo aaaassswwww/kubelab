@@ -1,0 +1,1 @@
+"""KubeLab platform application."""
