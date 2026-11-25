@@ -14,6 +14,8 @@ MANAGER = "kubelab"
 APP_NAME = "app.kubernetes.io/name"
 PART_OF = "app.kubernetes.io/part-of"
 ACCESS_ANNOTATION = "kubelab.io/access"
+LOCAL_ACCESS = "local"
+INTERNAL_ACCESS = "internal"
 CPU_REQUEST = "100m"
 REQUEST_TIMEOUT = (3, 5)
 API_ERRORS = (ApiException, HTTPError)
@@ -93,6 +95,54 @@ class ManagedResources:
         )
         require_managed(deployment, "Deployment")
         return deployment
+
+    def ensure_namespace(self) -> None:
+        try:
+            namespace = self.core.read_namespace(self.namespace, _request_timeout=REQUEST_TIMEOUT)
+        except ApiException as error:
+            if error.status != 404:
+                raise
+            try:
+                namespace = self.core.create_namespace(
+                    {"metadata": {"name": self.namespace}}, _request_timeout=REQUEST_TIMEOUT,
+                )
+            except ApiException as conflict:
+                if conflict.status != 409:
+                    raise
+                namespace = self.core.read_namespace(self.namespace, _request_timeout=REQUEST_TIMEOUT)
+        if namespace.metadata.deletion_timestamp:
+            raise ClusterError(f"命名空间 {self.namespace} 正在删除，请稍后重试。", 409)
+
+    def ensure_deployment(self, body: dict) -> tuple[client.V1Deployment, bool]:
+        return self._get_or_create(
+            self.apps.read_namespaced_deployment, self.apps.create_namespaced_deployment, body,
+        )
+
+    def ensure_service(self, body: dict) -> tuple[client.V1Service, bool]:
+        return self._get_or_create(self.core.read_namespaced_service, self.core.create_namespaced_service, body)
+
+    def _get_or_create(self, read, create, body):
+        metadata = body["metadata"]
+        name = metadata["name"]
+        created = False
+        try:
+            resource = read(name, self.namespace, _request_timeout=REQUEST_TIMEOUT)
+        except ApiException as error:
+            if error.status != 404:
+                raise
+            try:
+                resource = create(self.namespace, body, _request_timeout=REQUEST_TIMEOUT)
+                created = True
+            except ApiException as conflict:
+                if conflict.status != 409:
+                    raise
+                resource = read(name, self.namespace, _request_timeout=REQUEST_TIMEOUT)
+
+        require_managed(resource, body["kind"])
+        labels = resource.metadata.labels or {}
+        if any(labels.get(key) != value for key, value in metadata["labels"].items()):
+            raise ClusterError(f"同名 {body['kind']} {name} 的应用归属标识不符。", 409)
+        return resource, created
 
 
 @contextmanager
