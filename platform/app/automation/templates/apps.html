@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+{% block title %}应用与 HPA{% endblock %}
+{% block body %}
+  <h1>应用与 HPA</h1>
+  {% if error %}
+    <p class="message error" role="alert">{{ error }}</p>
+  {% elif deployments %}
+    <div class="panel table-wrap">
+      <table>
+        <thead><tr><th scope="col">应用</th><th scope="col">镜像</th><th scope="col">就绪 / 期望副本</th><th scope="col">操作</th></tr></thead>
+        <tbody>
+          {% for deployment in deployments %}
+            {% set name = deployment.metadata.name %}
+            <tr>
+              <th scope="row">{{ name }}</th>
+              <td><code>{{ deployment.spec.template.spec.containers | join(', ', attribute='image') }}</code></td>
+              <td>{{ deployment.status.ready_replicas or 0 if deployment.status else 0 }} / {{ deployment.spec.replicas }}</td>
+              <td>
+                <div class="actions">
+                  <a href="{{ url_for('automation_hpa', name=name) }}">配置 HPA</a>
+                  {% if name in local_services %}
+                    <a href="{{ url_for('automation_open_app', name=name) }}" target="_blank" rel="noopener noreferrer">打开应用</a>
+                  {% endif %}
+                </div>
+              </td>
+            </tr>
+          {% endfor %}
+        </tbody>
+      </table>
+    </div>
+  {% else %}
+    <p>暂无 KubeLab 管理的应用。<a href="{{ url_for('automation_store') }}">部署商城示例</a>后可在此查看。</p>
+  {% endif %}
+{% endblock %}

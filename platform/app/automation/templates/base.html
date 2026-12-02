@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}{% endblock %} · KubeLab</title>
+  <style>
+    body { margin: 0; background: #f5f7fa; color: #17212b; font: 1rem/1.6 system-ui, "Microsoft YaHei", sans-serif; }
+    main, nav { max-width: 58rem; margin: auto; padding: 0 1.25rem; }
+    nav { display: flex; gap: 1.25rem; flex-wrap: wrap; padding-top: 1.25rem; }
+    main { padding-bottom: 3rem; }
+    h1 { margin-bottom: .65rem; }
+    h2 { margin-top: 0; font-size: 1.2rem; }
+    a { color: #1e56a0; }
+    code { overflow-wrap: anywhere; }
+    .panel { margin: 1rem 0; padding: 1rem 1.25rem; background: #fff; border: 1px solid #dce3eb; border-radius: .5rem; }
+    .panel p:last-child, .panel ul:last-child { margin-bottom: 0; }
+    .message { padding: .65rem .85rem; border-radius: .35rem; }
+    .error { background: #fcebec; color: #8c252e; }
+    .warning { background: #fff2cf; color: #6e4700; }
+    .success { background: #e5f5eb; color: #1c6136; }
+    .muted { color: #465462; }
+    .actions, .metrics, .fields { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; }
+    .metrics div { min-width: 8rem; }
+    dt { color: #465462; }
+    dd { margin: .2rem 0 0; font-weight: 600; }
+    label { display: grid; gap: .25rem; min-width: 10rem; }
+    input { font: inherit; max-width: 11rem; padding: .35rem .5rem; border: 1px solid #8998aa; border-radius: .35rem; }
+    button { margin-top: 1rem; background: #184d8d; color: #fff; border: 0; border-radius: .35rem; padding: .5rem .85rem; font: inherit; cursor: pointer; }
+    button:disabled { opacity: .7; cursor: wait; }
+    .table-wrap { overflow-x: auto; }
+    table { width: 100%; border-collapse: collapse; text-align: left; }
+    th, td { padding: .55rem .7rem; border-bottom: 1px solid #dce3eb; }
+    td { vertical-align: top; }
+    td .actions { min-width: 9rem; }
+  </style>
+</head>
+<body>
+  <nav aria-label="主要功能">
+    <a href="{{ url_for('home') }}">KubeLab</a>
+    <a href="{{ url_for('automation_apps') }}">应用与 HPA</a>
+    <a href="{{ url_for('automation_store') }}">商城示例</a>
+  </nav>
+  <main>
+    {% block body %}{% endblock %}
+  </main>
+  <script>
+    for (const form of document.querySelectorAll('form[data-pending]')) {
+      const button = form.querySelector('button[type="submit"]');
+      const label = button.textContent;
+      form.addEventListener('submit', () => {
+        button.disabled = true;
+        button.textContent = form.dataset.pending;
+      });
+      window.addEventListener('pageshow', () => {
+        button.disabled = false;
+        button.textContent = label;
+      });
+    }
+  </script>
+</body>
+</html>

@@ -1,0 +1,50 @@
+{% extends "base.html" %}
+{% block title %}商城示例{% endblock %}
+{% block body %}
+  <h1>商城示例</h1>
+  {% if results and not error and results | selectattr('error') | list %}
+    <p class="message warning" role="status">有资源部署失败。已创建的资源会保留，重试时会继续创建缺失的资源。</p>
+  {% endif %}
+  {% if results %}
+    {% for result in results %}
+      <section class="panel">
+        <h2>{{ result.component.title }} <code>{{ result.component.name }}</code></h2>
+        {% if result.error %}
+          <p class="message error" role="alert">{{ result.error }}</p>
+        {% elif not result.resources | selectattr('1') | list %}
+          <p>已部署，本次未创建新资源。</p>
+        {% endif %}
+        {% if result.resources %}
+          <ul>
+            {% for resource, created in result.resources %}
+              <li>{{ resource }} {{ '已创建' if created else '已保留' }}</li>
+            {% endfor %}
+          </ul>
+          <p>就绪 / 期望副本 {{ result.ready }} / {{ result.replicas }}</p>
+          <div class="actions">
+            {% if result.component.hpa %}
+              <a href="{{ url_for('automation_hpa', name=result.component.name) }}">查看 HPA</a>
+            {% endif %}
+            {% if result.component.access == 'local' and not result.error %}
+              <a href="{{ url_for('automation_open_app', name=result.component.name) }}" target="_blank" rel="noopener noreferrer">打开订单服务</a>
+            {% endif %}
+          </div>
+        {% endif %}
+      </section>
+    {% endfor %}
+  {% else %}
+    <ul class="panel">
+      {% for component in components %}
+        <li>{{ component.title }} <code>{{ component.image }}</code></li>
+      {% endfor %}
+    </ul>
+  {% endif %}
+  <form method="post" action="{{ url_for('automation_deploy_store') }}" data-pending="正在部署…">
+    <button type="submit">{{ '重试部署' if results else '一键部署商城' }}</button>
+  </form>
+  {% if results %}
+    <p><a href="{{ url_for('automation_apps') }}">在应用列表查看就绪状态</a></p>
+  {% else %}
+    <p class="muted">请先将上述镜像导入 Minikube。部署后，订单服务可从本机访问，商品服务将启用 CPU HPA。</p>
+  {% endif %}
+{% endblock %}

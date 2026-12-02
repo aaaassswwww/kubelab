@@ -7,13 +7,17 @@
   <style>
     body { font-family: system-ui, "Microsoft YaHei", sans-serif; max-width: 52rem; margin: 4rem auto; padding: 0 1.5rem; color: #17212b; line-height: 1.6; }
     h1 { margin-bottom: .25rem; }
-    p { color: #465462; }
+    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; }
+    a { color: #1e56a0; }
   </style>
 </head>
 <body>
   <main>
     <h1>{{ project_name }}</h1>
-    <p>项目骨架已启动。集群概览、应用部署、HPA 和商城示例页面将在后续开发中接入。</p>
+    <nav aria-label="主要功能">
+      <a href="{{ url_for('automation_apps') }}">应用与 HPA</a>
+      <a href="{{ url_for('automation_store') }}">商城示例</a>
+    </nav>
   </main>
 </body>
 </html>
