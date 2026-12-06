@@ -10,6 +10,15 @@
 | 服务访问 | 集群内 Service 名称与端口 |
 | 健康检查 | 统一使用 `/healthz` |
 
+订单服务当前采用以下业务接口：
+
+| 服务 | 方法与路径 | 说明 |
+| --- | --- | --- |
+| 商品 | `GET /api/products`、`GET /api/products/{product_id}` | 商品列表或详情应包含 `id`/`sku`/`product_id`、`name`/`title` 和可选 `price`；兼容读取 `/products` 和 `/products/{product_id}` |
+| 库存 | `GET /api/inventory/{product_id}` | 响应应包含 `available`、`stock`、`quantity` 或 `inventory` 数量；兼容读取 `/inventory/{product_id}` |
+| 订单 | `POST /api/orders` | JSON 字段为 `product_id` 和正整数 `quantity`；成功返回订单摘要，库存不足返回 409，参数错误返回 422 |
+| 订单页面 | `GET /`、`POST /order` | 页面表单提交商品和数量；下单结果不持久化 |
+
 订单数据不持久化；下单页面由订单服务提供。本文件只记录协作事项，不预先将尚未商定的 API 路径写成正式契约。
 
 ## 商城部署约定
