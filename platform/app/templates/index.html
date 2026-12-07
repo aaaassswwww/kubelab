@@ -1,23 +1,54 @@
-<!doctype html>
-<html lang="zh-CN">
-<head>
-  <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>{{ project_name }}</title>
-  <style>
-    body { font-family: system-ui, "Microsoft YaHei", sans-serif; max-width: 52rem; margin: 4rem auto; padding: 0 1.5rem; color: #17212b; line-height: 1.6; }
-    h1 { margin-bottom: .25rem; }
-    nav { display: flex; flex-wrap: wrap; gap: 1rem; margin-top: 1rem; }
-    a { color: #1e56a0; }
-  </style>
-</head>
-<body>
-  <main>
-    <h1>{{ project_name }}</h1>
-    <nav aria-label="主要功能">
-      <a href="{{ url_for('automation_apps') }}">应用与 HPA</a>
-      <a href="{{ url_for('automation_store') }}">商城示例</a>
-    </nav>
-  </main>
-</body>
-</html>
+{% extends "layout.html" %}
+{% block title %}集群概览{% endblock %}
+{% block body %}
+  <header class="overview-banner">
+    <div>
+      <h1>集群概览</h1>
+      {% if overview %}
+        <p><code>{{ overview.context }}</code> 上下文 · <code>{{ overview.namespace }}</code> 命名空间</p>
+      {% else %}
+        <p>检查 Minikube 和 kubeconfig 后刷新。</p>
+      {% endif %}
+    </div>
+    <div class="actions">
+      <span class="status {{ 'status-good' if overview else 'status-error' }}">
+        {{ '集群已连接' if overview else '集群连接或读取失败' }}
+      </span>
+      <a class="btn btn-outline-light" href="{{ url_for('home') }}">刷新状态</a>
+    </div>
+  </header>
+  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+  <dl class="metrics overview-metrics" aria-label="集群统计">
+    <div class="panel"><dt>就绪节点 / 节点总数</dt><dd>{{ (overview.nodes.ready ~ ' / ' ~ overview.nodes.total) if overview else '暂不可用' }}</dd></div>
+    <div class="panel"><dt>平台应用</dt><dd>{{ overview.apps if overview else '暂不可用' }}</dd></div>
+    <div class="panel">
+      <dt>平台管理的 Pod</dt><dd>{{ overview.pods.total if overview else '暂不可用' }}</dd>
+      {% if overview %}
+        <p class="muted">运行 {{ overview.pods.running }} · 等待 {{ overview.pods.pending }} · 失败 {{ overview.pods.failed }}</p>
+      {% endif %}
+    </div>
+  </dl>
+  {% if overview %}
+    <section class="panel">
+      <h2>集群节点</h2>
+      {% if nodes %}
+        <div class="table-responsive">
+          <table class="table align-middle">
+            <thead><tr><th scope="col">节点名称</th><th scope="col">就绪状态</th><th scope="col">调度状态</th></tr></thead>
+            <tbody>
+              {% for node in nodes %}
+                <tr>
+                  <th scope="row">{{ node.name }}</th>
+                  <td><span class="status {{ 'status-good' if node.ready == 'True' else 'status-warning' }}">{{ {'True': 'Ready', 'False': '未就绪'}.get(node.ready, '未知') }}</span></td>
+                  <td>{{ '暂停调度' if node.unschedulable else '允许调度' }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="muted">当前没有节点。</p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

@@ -1,0 +1,36 @@
+{% extends "layout.html" %}
+{% block title %}部署应用{% endblock %}
+{% block body %}
+  <header class="page-header">
+    <div><h1>部署应用</h1><p>使用 Minikube 可获取的单端口 HTTP 镜像。</p></div>
+  </header>
+  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+  <form class="panel form-panel" method="post" action="{{ url_for('ui_deploy') }}" data-pending="正在部署…">
+    <div class="mb-3">
+      <label class="form-label" for="app-name">应用名称</label>
+      <input class="form-control" id="app-name" name="name" value="{{ fields.name | default('') }}"
+             maxlength="63" pattern="[a-z0-9](?:[a-z0-9\-]*[a-z0-9])?" aria-describedby="name-help" required>
+      <div class="form-text" id="name-help">1–63 个小写字母、数字或连字符，首尾使用字母或数字。</div>
+    </div>
+    <div class="mb-3">
+      <label class="form-label" for="image">镜像地址</label>
+      <input class="form-control" id="image" name="image" value="{{ fields.image | default('') }}" placeholder="nginx:stable" required>
+    </div>
+    <div class="row g-3">
+      <div class="col-sm-6">
+        <label class="form-label" for="port">容器端口</label>
+        <input class="form-control" id="port" name="container_port" type="number" min="1" max="65535"
+               value="{{ fields.container_port | default('') }}" placeholder="80" required>
+      </div>
+      <div class="col-sm-6">
+        <label class="form-label" for="replicas">初始副本数</label>
+        <input class="form-control" id="replicas" name="replicas" type="number" min="1" max="2147483647"
+               value="{{ fields.replicas }}" required>
+      </div>
+    </div>
+    <div class="actions mt-4">
+      <button class="btn btn-primary" type="submit">部署应用</button>
+      <a class="btn btn-outline-secondary" href="{{ url_for('ui_apps') }}">取消</a>
+    </div>
+  </form>
+{% endblock %}

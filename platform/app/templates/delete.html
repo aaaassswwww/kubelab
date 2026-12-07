@@ -1,0 +1,47 @@
+{% extends "layout.html" %}
+{% block title %}{{ '删除结果' if results is defined else '确认删除' }}{% endblock %}
+{% block body %}
+  <a class="back-link" href="{{ url_for('ui_apps') }}">返回应用列表</a>
+  <header class="page-header">
+    <div><h1>{{ '删除结果' if results is defined else '确认删除' }}</h1></div>
+  </header>
+  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+  {% if results is defined %}
+    {% set completed = results | selectattr('success') | list | length %}
+    <p class="alert {{ 'alert-success' if completed == results | length else 'alert-warning' }}" role="status">
+      {{ completed }} 个应用的删除请求已处理，{{ results | length - completed }} 个失败。资源退出可能需要片刻。
+    </p>
+    <section class="panel">
+      <div class="table-responsive">
+        <table class="table align-middle">
+          <thead><tr><th scope="col">应用</th><th scope="col">结果</th><th scope="col">已提交删除的资源</th><th scope="col">失败原因</th></tr></thead>
+          <tbody>
+            {% for item in results %}
+              <tr>
+                <th scope="row">{{ item.name }}</th>
+                <td><span class="status {{ 'status-good' if item.success else 'status-error' }}">{{ '已处理' if item.success else '失败' }}</span></td>
+                <td>{{ item.deleted | join('、') or '—' }}</td>
+                <td>{{ item.errors | join('；') or '—' }}</td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+      {% if completed < results | length %}<p class="muted mt-3">可返回应用列表，选择需要重试的应用。</p>{% endif %}
+    </section>
+  {% elif names %}
+    <section class="panel form-panel">
+      <h2>删除 {{ names | length }} 个应用</h2>
+      <p>将删除以下应用的 Deployment 及关联的 Service 和 HPA。</p>
+      <ul>{% for name in names %}<li><code>{{ name }}</code></li>{% endfor %}</ul>
+      <form method="post" action="{{ url_for('ui_delete') }}" data-pending="正在删除…">
+        {% for name in names %}<input type="hidden" name="names" value="{{ name }}">{% endfor %}
+        <input type="hidden" name="confirmed" value="yes">
+        <div class="actions">
+          <button class="btn btn-danger" type="submit">确认删除 {{ names | length }} 个应用</button>
+          <a class="btn btn-outline-secondary" href="{{ url_for('ui_apps') }}">取消</a>
+        </div>
+      </form>
+    </section>
+  {% endif %}
+{% endblock %}

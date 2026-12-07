@@ -1,13 +1,17 @@
-{% extends "base.html" %}
+{% extends "layout.html" %}
 {% block title %}{{ name }} 的 CPU HPA{% endblock %}
 {% block body %}
-  <h1>{{ name }} 的 CPU HPA</h1>
+  <a class="back-link" href="{{ url_for('ui_app_detail', name=name) }}">返回应用详情</a>
+  <header class="page-header">
+    <h1>{{ name }} 的 CPU HPA</h1>
+    <a class="btn btn-outline-secondary" href="{{ url_for('automation_hpa', name=name) }}">刷新状态</a>
+  </header>
   {% if error %}<p class="message error" role="alert">{{ error }}</p>{% endif %}
   {% if saved %}<p class="message success" role="status">HPA 配置已保存。</p>{% endif %}
   {% if warning %}<p class="message warning" role="status">{{ warning }}</p>{% endif %}
 
   {% if hpa %}
-    <section class="panel">
+    <section class="panel section-gap">
       <dl class="metrics">
         <div><dt>状态</dt><dd>{{ hpa.state }}</dd></div>
         <div><dt>当前副本</dt><dd>{{ deployment.status.replicas or 0 if deployment.status else 0 }}</dd></div>
@@ -22,7 +26,6 @@
           {% endfor %}
         </ul>
       {% endif %}
-      <p><a href="{{ url_for('automation_hpa', name=name) }}">刷新状态</a></p>
     </section>
   {% endif %}
 
@@ -31,17 +34,17 @@
       <h2>伸缩配置</h2>
       <div class="fields">
         <label>最小副本数
-          <input name="min_replicas" type="number" min="1" max="{{ max_int32 }}" value="{{ fields.min_replicas }}" required>
+          <input class="form-control" name="min_replicas" type="number" min="1" max="{{ max_int32 }}" value="{{ fields.min_replicas }}" required>
         </label>
         <label>最大副本数
-          <input name="max_replicas" type="number" min="1" max="{{ max_int32 }}" value="{{ fields.max_replicas }}" required>
+          <input class="form-control" name="max_replicas" type="number" min="1" max="{{ max_int32 }}" value="{{ fields.max_replicas }}" required>
         </label>
         <label>CPU 目标使用率（%）
-          <input name="target_cpu" type="number" min="1" max="{{ max_int32 }}" value="{{ fields.target_cpu }}" required>
+          <input class="form-control" name="target_cpu" type="number" min="1" max="{{ max_int32 }}" value="{{ fields.target_cpu }}" required>
         </label>
       </div>
-      <p class="muted">使用率按容器 CPU request 计算。保存时会补齐缺少的 CPU request，可能触发 Pod 滚动更新。</p>
-      <button type="submit">{{ '保存修改' if hpa and hpa.enabled else '保存 HPA 配置' }}</button>
+      <p class="muted mt-3">使用率按容器 CPU request 计算。保存时会补齐缺少的 CPU request，可能触发 Pod 滚动更新。</p>
+      <button class="btn btn-primary" type="submit">{{ '保存修改' if hpa and hpa.enabled else '保存 HPA 配置' }}</button>
     </form>
   {% endif %}
 {% endblock %}

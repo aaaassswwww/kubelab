@@ -14,9 +14,9 @@ minikube image build -t kubelab/store-order:dev examples/store/order
 
 平台默认读取 kubeconfig 的 `minikube` 上下文。使用自定义 Minikube profile 时，启动平台前将 `KUBELAB_KUBE_CONTEXT` 设为对应上下文名称。可用 `KUBELAB_STORE_PRODUCT_IMAGE`、`KUBELAB_STORE_INVENTORY_IMAGE` 和 `KUBELAB_STORE_ORDER_IMAGE` 指定其他已导入的镜像标签。按[项目说明](../../../README.md#本地运行平台)启动平台后，从首页进入「商城示例」，点击「一键部署商城」。
 
-- 每个服务分别显示 Deployment 和 Service 的创建结果。商品服务另有 HPA 结果。Pod 就绪后，可从商城页面或「应用与 HPA」打开订单服务。当前服务镜像均可用 `/healthz` 验证 HTTP 连通性。
+- 每个服务分别显示 Deployment 和 Service 的创建结果。商品服务另有 HPA 结果。Pod 就绪后，可从商城页面或「应用管理」中的订单服务详情打开订单服务。当前服务镜像均可用 `/healthz` 验证 HTTP 连通性。
 - 「重试部署」会保留已创建的资源及 HPA 参数，并继续创建缺失项。商城使用固定的三组资源名称。同名资源归属冲突时，先核对冲突项再重试。更新镜像时，可在应用清理后重新部署。
-- 「应用与 HPA」列出普通应用及商城应用。进入某个应用的 HPA 页面即可启用、修改或刷新状态。启用 HPA 时，平台会为缺少有效 CPU request 的容器补齐请求值。
+- 「应用管理」列出普通应用及商城应用。在应用详情中点击「配置 HPA」，即可启用、修改或刷新状态。启用 HPA 时，平台会为缺少有效 CPU request 的容器补齐请求值。
 - 商城每个容器请求 `100m` CPU 和 `64Mi` 内存，上限为 `500m` CPU 和 `128Mi` 内存。商品 HPA 默认 `1–4` 个副本，CPU 目标为 `50%`。运行负载时，在 HPA 页面刷新状态，查看实际 CPU 使用率和当前、就绪、期望副本数。
 
 出现 `CPU 指标服务不可用` 提示时，确认 metrics-server 插件已启用。新 Pod 启动后，等待 `kubectl --context minikube -n kubelab top pods` 返回指标，再刷新页面。若 Pod 一直未就绪，可用 `kubectl --context minikube -n kubelab get pods` 查看状态，镜像拉取错误时核对镜像标签和 Minikube 中已导入的镜像。

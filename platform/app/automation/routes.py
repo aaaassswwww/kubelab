@@ -5,10 +5,10 @@ from fastapi import APIRouter, Form, Request
 from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.templating import Jinja2Templates
 
-from app.automation.access import PortForwarder, access_mode
+from app.automation.access import PortForwarder
 from app.automation.hpa import MAX_INT32, HpaConfig, HpaController
 from app.automation.store import StoreDeployer, StoreResult, store_components
-from app.cluster.resources import API_ERRORS, LOCAL_ACCESS, ClusterError, api_error, connect
+from app.cluster.resources import API_ERRORS, ClusterError, api_error, connect
 
 
 @asynccontextmanager
@@ -22,30 +22,21 @@ async def lifespan(app):
 
 
 router = APIRouter(prefix="/automation", lifespan=lifespan)
-templates = Jinja2Templates(directory=str(Path(__file__).resolve().parent / "templates"))
+BASE_DIR = Path(__file__).resolve().parent
+templates = Jinja2Templates(directory=[BASE_DIR / "templates", BASE_DIR.parent / "templates"])
 
 
 def page(request: Request, template: str, error: ClusterError | None = None, **context):
+    active = "store" if template == "store.html" else "apps"
     return templates.TemplateResponse(
         request=request, name=template, status_code=error.status_code if error else 200,
-        context={"error": str(error) if error else None, "max_int32": MAX_INT32, **context},
+        context={"active": active, "error": str(error) if error else None, "max_int32": MAX_INT32, **context},
     )
 
 
 @router.get("/apps", response_class=HTMLResponse)
 def automation_apps(request: Request):
-    try:
-        with connect() as resources:
-            deployments = resources.list_deployments()
-            local_services = {
-                service.metadata.name for service in resources.list_services()
-                if not service.metadata.deletion_timestamp and access_mode(service) == LOCAL_ACCESS
-            } if deployments else set()
-    except ClusterError as error:
-        return page(request, "apps.html", error)
-    except API_ERRORS as error:
-        return page(request, "apps.html", api_error("读取应用", error))
-    return page(request, "apps.html", deployments=deployments, local_services=local_services)
+    return RedirectResponse(request.url_for("ui_apps"), status_code=303)
 
 
 @router.get("/apps/{name}/hpa", response_class=HTMLResponse)

@@ -1,0 +1,62 @@
+{% extends "layout.html" %}
+{% block title %}应用管理{% endblock %}
+{% block body %}
+  <header class="page-header">
+    <div><h1>应用管理</h1><p>查看平台部署的应用和商城服务。</p></div>
+    <div class="actions">
+      <a class="btn btn-outline-secondary" href="{{ url_for('ui_apps') }}">刷新列表</a>
+      <a class="btn btn-primary" href="{{ url_for('ui_new_app') }}">部署应用</a>
+    </div>
+  </header>
+  {% if error %}
+    <p class="alert alert-danger" role="alert">{{ error }}</p>
+  {% elif applications %}
+    <form class="panel" method="post" action="{{ url_for('ui_review_delete') }}" data-selection>
+      <div class="list-toolbar">
+        <div class="actions">
+          <p><strong>{{ applications | length }}</strong> 个应用</p>
+          <label class="select-all muted" data-select-control hidden>
+            <input class="form-check-input" type="checkbox" data-select-all aria-label="选择全部应用"> 全选
+          </label>
+        </div>
+        <div class="actions">
+          <button class="btn btn-outline-danger" type="submit" data-delete-selected>删除所选</button>
+          <button class="btn btn-outline-danger" type="submit" name="scope" value="all">清理全部</button>
+        </div>
+      </div>
+      <div class="table-responsive">
+        <table class="table align-middle app-table">
+          <thead>
+            <tr>
+              <th scope="col"><span class="visually-hidden">选择</span></th>
+              <th scope="col">应用名称</th><th scope="col">镜像</th><th scope="col">副本 <span class="muted">(就绪 / 当前 / 期望)</span></th>
+              <th scope="col">状态</th><th scope="col">操作</th>
+            </tr>
+          </thead>
+          <tbody>
+            {% for application in applications %}
+              <tr>
+                <td><input class="form-check-input" type="checkbox" name="names" value="{{ application.name }}" aria-label="选择 {{ application.name }}"></td>
+                <th scope="row"><a href="{{ url_for('ui_app_detail', name=application.name) }}">{{ application.name }}</a></th>
+                <td><code>{{ application.image or '—' }}</code></td>
+                <td><span class="replica-label muted">副本（就绪 / 当前 / 期望）</span>{{ application.ready_replicas }} / {{ application.current_replicas }} / {{ application.desired_replicas }}</td>
+                <td>
+                  {% if application.desired_replicas == 0 and application.current_replicas == 0 %}
+                    <span class="status">已停止</span>
+                  {% elif application.desired_replicas == application.current_replicas == application.ready_replicas %}
+                    <span class="status status-good">已就绪</span>
+                  {% else %}
+                    <span class="status status-warning">等待就绪或缩放</span>
+                  {% endif %}
+                </td>
+                <td><button class="btn btn-sm btn-outline-danger" type="submit" name="single" value="{{ application.name }}" aria-label="删除 {{ application.name }}">删除</button></td>
+              </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+      </div>
+    </form>
+  {% else %}
+    <div class="panel"><p class="muted">暂无平台管理的应用。部署自己的镜像或从商城示例开始。</p></div>
+  {% endif %}
+{% endblock %}

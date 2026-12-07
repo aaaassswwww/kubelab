@@ -1,0 +1,109 @@
+{% extends "layout.html" %}
+{% block title %}{{ name }} · 应用详情{% endblock %}
+{% block body %}
+  <a class="back-link" href="{{ url_for('ui_apps') }}">返回应用列表</a>
+  <header class="page-header">
+    <div><h1>{{ name }}</h1>{% if application %}<p><code>{{ application.image or '—' }}</code></p>{% endif %}</div>
+    {% if application %}
+      <div class="actions">
+        <a class="btn btn-outline-secondary" href="{{ url_for('ui_app_detail', name=name) }}">刷新状态</a>
+        {% if can_open and application.ready_replicas %}
+          <a class="btn btn-primary" href="{{ url_for('automation_open_app', name=name) }}" target="_blank" rel="noopener noreferrer">打开应用</a>
+        {% endif %}
+      </div>
+    {% endif %}
+  </header>
+  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
+  {% if created and application %}
+    <p class="alert alert-success" role="status">Deployment 和 Service 已创建。可刷新此页查看 Pod 是否就绪。</p>
+  {% endif %}
+  {% if application %}
+    <div class="row g-3 mb-3">
+      <div class="col-lg-7">
+        <section class="panel h-100">
+          <h2>Deployment</h2>
+          <dl class="metrics">
+            <div><dt>期望副本</dt><dd>{{ application.desired_replicas }}</dd></div>
+            <div><dt>当前副本</dt><dd>{{ application.current_replicas }}</dd></div>
+            <div><dt>就绪副本</dt><dd>{{ application.ready_replicas }}</dd></div>
+            <div><dt>可用副本</dt><dd>{{ application.available_replicas }}</dd></div>
+          </dl>
+        </section>
+      </div>
+      <div class="col-lg-5">
+        <section class="panel h-100">
+          <h2>Service</h2>
+          {% if application.service %}
+            <dl class="metrics">
+              <div><dt>访问方式</dt><dd>{{ '本机浏览器' if can_open else '集群内' }}</dd></div>
+              <div><dt>类型</dt><dd>{{ application.service.type }}</dd></div>
+              <div><dt>端口</dt><dd>{{ application.service.port or '—' }}</dd></div>
+            </dl>
+            {% if can_open and not application.ready_replicas %}
+              <p class="muted mt-3">Pod 就绪后可从本机打开应用。</p>
+            {% endif %}
+          {% else %}
+            <p class="muted">暂无关联的 Service。</p>
+          {% endif %}
+        </section>
+      </div>
+    </div>
+    <section class="panel section-gap">
+      <div class="list-toolbar">
+        <h2>CPU 自动扩缩容</h2>
+        <a class="btn btn-outline-primary" href="{{ url_for('automation_hpa', name=name) }}">配置 HPA</a>
+      </div>
+      {% if hpa_error %}
+        <p class="alert alert-warning mb-0" role="status">{{ hpa_error }}</p>
+      {% elif hpa %}
+        <dl class="metrics">
+          <div><dt>状态</dt><dd>{{ hpa.state }}</dd></div>
+          {% if hpa.enabled %}
+            <div><dt>当前 CPU 使用率</dt><dd>{{ (hpa.cpu_utilization ~ '%') if hpa.cpu_utilization is not none else '暂不可用' }}</dd></div>
+            <div><dt>CPU 目标使用率</dt><dd>{{ hpa.config.target_cpu }}%</dd></div>
+            <div><dt>最小 / 最大副本</dt><dd>{{ hpa.config.min_replicas }} / {{ hpa.config.max_replicas }}</dd></div>
+          {% endif %}
+        </dl>
+      {% endif %}
+    </section>
+    <section class="panel section-gap">
+      <h2>Pod <span class="small muted">({{ application.pods | length }})</span></h2>
+      {% if application.pods %}
+        <div class="table-responsive">
+          <table class="table align-middle">
+            <thead><tr><th scope="col">名称</th><th scope="col">节点</th><th scope="col">阶段</th><th scope="col">就绪</th><th scope="col">重启</th><th scope="col">说明</th></tr></thead>
+            <tbody>
+              {% for pod in application.pods %}
+                <tr>
+                  <th scope="row"><code>{{ pod.name }}</code></th>
+                  <td>{{ pod.node or '待调度' }}</td><td>{{ pod.phase }}</td>
+                  <td>{{ {'True': '已就绪', 'False': '未就绪'}.get(pod.ready, '未知') }}</td><td>{{ pod.restarts }}</td>
+                  <td>{{ [pod.reason, pod.message] | select | join(' · ') or '—' }}</td>
+                </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="muted">暂无关联的 Pod。</p>
+      {% endif %}
+    </section>
+    <section class="panel">
+      <h2>近期 Pod 事件</h2>
+      {% if application.events %}
+        <div class="table-responsive">
+          <table class="table align-middle">
+            <thead><tr><th scope="col">Pod</th><th scope="col">类型</th><th scope="col">原因</th><th scope="col">详情</th></tr></thead>
+            <tbody>
+              {% for event in application.events %}
+                <tr><th scope="row"><code>{{ event.pod }}</code></th><td>{{ event.type }}</td><td>{{ event.reason }}</td><td>{{ event.message }}</td></tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+      {% else %}
+        <p class="muted">暂无近期事件。</p>
+      {% endif %}
+    </section>
+  {% endif %}
+{% endblock %}

@@ -2,7 +2,7 @@
 
 KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。本仓库包含平台代码，以及商品、订单、库存三个商城示例服务。
 
-平台首页提供应用与 HPA、商城示例入口。已接入 CPU HPA、商城一键部署与重试，以及本机应用访问。组员 2 的集群与普通应用管理能力现通过 [JSON 接口](platform/app/cluster/README.md) 提供，页面集成由组员 1 继续完成。商城服务当前提供健康检查入口。
+平台首页展示集群状态，管理后台支持部署、查看、访问和清理应用，也提供 CPU HPA 配置和商城一键部署。页面操作见[管理后台操作说明](platform/app/ui/README.md)，程序调用见[集群 JSON 接口](platform/app/cluster/README.md)。
 
 ## 目录
 
@@ -35,7 +35,7 @@ python -m uvicorn app.main:app --reload --port 8000
 
 ## 本地运行商城服务
 
-每个服务各有依赖和入口。进入相应目录后安装 `requirements.txt`，使用 `python -m uvicorn app.main:app --reload --port <端口>` 启动。建议商品、库存、订单服务分别使用 8001、8002、8003 端口，避免本地开发时冲突。当前各服务只提供 `/healthz`；业务接口由负责的组员实现。
+每个服务各有依赖和入口。进入相应目录后安装 `requirements.txt`，使用 `python -m uvicorn app.main:app --reload --port <端口>` 启动。建议商品、库存、订单服务分别使用 8001、8002、8003 端口，避免本地开发时冲突。订单服务已提供下单页面和订单接口，商品和库存服务目前提供 `/healthz`。
 
 ## 协作约定
 
