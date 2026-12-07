@@ -3,7 +3,7 @@ param(
     [ValidateRange(1, 32)]
     [int]$Concurrency = 16,
     [ValidateRange(1, 900)]
-    [int]$DurationSeconds = 150,
+    [int]$DurationSeconds = 50,
     [string]$Context = 'minikube'
 )
 

@@ -1,0 +1,10 @@
+<section class="panel section-gap" data-product-load="{{ url_for('product_load_status') }}">
+  <h2>商品服务压力测试</h2>
+  <p class="muted">16 个并发，持续 50 秒。可同时观察商品服务的 CPU 和副本数。</p>
+  <p role="status" data-load-status>正在读取压力测试状态…</p>
+  <p class="alert alert-danger" role="alert" data-load-error hidden></p>
+  <div class="actions">
+    <button class="btn btn-primary" type="button" data-load-start disabled>开始压力测试</button>
+    <button class="btn btn-outline-danger" type="button" data-load-stop disabled>停止压力测试</button>
+  </div>
+</section>

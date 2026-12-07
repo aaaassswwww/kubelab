@@ -4,30 +4,45 @@
   <a class="back-link" href="{{ url_for('ui_app_detail', name=name) }}">返回应用详情</a>
   <header class="page-header">
     <h1>{{ name }} 的 CPU HPA</h1>
-    <a class="btn btn-outline-secondary" href="{{ url_for('automation_hpa', name=name) }}">刷新状态</a>
+    <div class="actions">
+      {% with live_url=url_for('automation_app_events', name=name) %}
+        {% include "status_refresh.html" %}
+      {% endwith %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('automation_hpa', name=name) }}" data-refresh-now>刷新状态</a>
+    </div>
   </header>
-  {% if error %}<p class="message error" role="alert">{{ error }}</p>{% endif %}
   {% if saved %}<p class="message success" role="status">HPA 配置已保存。</p>{% endif %}
-  {% if warning %}<p class="message warning" role="status">{{ warning }}</p>{% endif %}
-
-  {% if hpa %}
-    <section class="panel section-gap">
-      <dl class="metrics">
-        <div><dt>状态</dt><dd>{{ hpa.state }}</dd></div>
-        <div><dt>当前副本</dt><dd>{{ deployment.status.replicas or 0 if deployment.status else 0 }}</dd></div>
-        <div><dt>就绪副本</dt><dd>{{ deployment.status.ready_replicas or 0 if deployment.status else 0 }}</dd></div>
-        <div><dt>HPA 期望副本</dt><dd>{{ hpa.desired_replicas if hpa.desired_replicas is not none else '—' }}</dd></div>
-        <div><dt>当前 CPU 使用率</dt><dd>{{ (hpa.cpu_utilization ~ '%') if hpa.cpu_utilization is not none else '—' }}</dd></div>
-      </dl>
-      {% if hpa.conditions %}
-        <ul>
-          {% for condition in hpa.conditions %}
-            <li><code>{{ condition.type }}={{ condition.status }}</code> {{ condition.message or condition.reason or '' }}</li>
-          {% endfor %}
-        </ul>
+  {% if name == 'store-product' %}{% include "product_load.html" %}{% endif %}
+  <section class="panel section-gap" aria-label="HPA 状态">
+    <div id="hpa-status" data-refresh-region>
+      {% if error %}<p class="message error" role="alert">{{ error }}</p>{% endif %}
+      {% if warning %}<p class="message warning" role="status">{{ warning }}</p>{% endif %}
+      {% if hpa %}
+        <dl class="metrics">
+          <div><dt>状态</dt><dd>{{ hpa.state }}</dd></div>
+          <div><dt>当前副本</dt><dd>{{ deployment.status.replicas or 0 if deployment.status else 0 }}</dd></div>
+          <div><dt>就绪副本</dt><dd>{{ deployment.status.ready_replicas or 0 if deployment.status else 0 }}</dd></div>
+          <div><dt>HPA 期望副本</dt><dd>{{ hpa.desired_replicas if hpa.desired_replicas is not none else '—' }}</dd></div>
+          <div><dt>当前 CPU 使用率</dt><dd>{{ (hpa.cpu_utilization ~ '%') if hpa.cpu_utilization is not none else '—' }}</dd></div>
+        </dl>
+        {% if hpa.hint %}<p class="muted mt-2 mb-0">{{ hpa.hint }}</p>{% endif %}
       {% endif %}
-    </section>
-  {% endif %}
+    </div>
+    <details class="mt-3">
+      <summary class="muted">查看 Kubernetes 原始诊断</summary>
+      <div id="hpa-diagnostics" class="mt-2" data-refresh-region>
+        {% if hpa and hpa.conditions %}
+          <ul class="mb-0">
+            {% for condition in hpa.conditions %}
+              <li><code>{{ condition.type }}={{ condition.status }}</code> {{ condition.message or condition.reason or '' }}</li>
+            {% endfor %}
+          </ul>
+        {% else %}
+          <p class="muted mb-0">暂无控制器诊断。</p>
+        {% endif %}
+      </div>
+    </details>
+  </section>
 
   {% if fields %}
     <form class="panel" method="post" action="{{ url_for('automation_save_hpa', name=name) }}" data-pending="正在保存…">
