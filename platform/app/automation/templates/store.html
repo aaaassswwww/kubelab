@@ -1,13 +1,16 @@
-{% extends "base.html" %}
+{% extends "layout.html" %}
 {% block title %}商城示例{% endblock %}
 {% block body %}
-  <h1>商城示例</h1>
+  <header class="page-header">
+    <div><h1>商城示例</h1><p>部署商品、库存和订单服务，查看各服务的部署结果。</p></div>
+  </header>
+  {% if error %}<p class="message error" role="alert">{{ error }}</p>{% endif %}
   {% if results and not error and results | selectattr('error') | list %}
     <p class="message warning" role="status">有资源部署失败。已创建的资源会保留，重试时会继续创建缺失的资源。</p>
   {% endif %}
   {% if results %}
     {% for result in results %}
-      <section class="panel">
+      <section class="panel section-gap">
         <h2>{{ result.component.title }} <code>{{ result.component.name }}</code></h2>
         {% if result.error %}
           <p class="message error" role="alert">{{ result.error }}</p>
@@ -33,18 +36,20 @@
       </section>
     {% endfor %}
   {% else %}
-    <ul class="panel">
-      {% for component in components %}
-        <li>{{ component.title }} <code>{{ component.image }}</code></li>
-      {% endfor %}
-    </ul>
+    <section class="panel section-gap">
+      <h2>待部署服务</h2>
+      <ul class="list-group list-group-flush">
+        {% for component in components %}
+          <li class="list-group-item px-0">{{ component.title }} <code>{{ component.image }}</code></li>
+        {% endfor %}
+      </ul>
+    </section>
   {% endif %}
-  <form method="post" action="{{ url_for('automation_deploy_store') }}" data-pending="正在部署…">
-    <button type="submit">{{ '重试部署' if results else '一键部署商城' }}</button>
+  <form class="actions" method="post" action="{{ url_for('automation_deploy_store') }}" data-pending="正在部署…">
+    <button class="btn btn-primary" type="submit">{{ '重试部署' if results and (results | selectattr('error') | list) else '一键部署商城' }}</button>
+    {% if results %}<a class="btn btn-outline-secondary" href="{{ url_for('ui_apps') }}">查看应用列表</a>{% endif %}
   </form>
-  {% if results %}
-    <p><a href="{{ url_for('automation_apps') }}">在应用列表查看就绪状态</a></p>
-  {% else %}
-    <p class="muted">请先将上述镜像导入 Minikube。部署后，订单服务可从本机访问，商品服务将启用 CPU HPA。</p>
+  {% if not results %}
+    <p class="muted mt-3">请先将上述镜像导入 Minikube。部署后，订单服务可从本机访问，商品服务将启用 CPU HPA。</p>
   {% endif %}
 {% endblock %}

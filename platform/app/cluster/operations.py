@@ -86,6 +86,7 @@ def _deployment_status(deployment) -> dict:
         "name": deployment.metadata.name,
         "image": containers[0].image if containers else None,
         "desired_replicas": deployment.spec.replicas,
+        "current_replicas": (status.replicas or 0) if status else 0,
         "ready_replicas": (status.ready_replicas or 0) if status else 0,
         "available_replicas": (status.available_replicas or 0) if status else 0,
         "part_of": (deployment.metadata.labels or {}).get(PART_OF),
@@ -134,8 +135,9 @@ class ClusterOperations:
             return []
         return [_deployment_status(item) for item in self.resources.list_deployments()]
 
-    def overview(self) -> dict:
-        nodes = self.nodes()  # This API call also verifies that the cluster is reachable.
+    def overview(self, nodes: list[dict] | None = None) -> dict:
+        if nodes is None:
+            nodes = self.nodes()  # This API call also verifies that the cluster is reachable.
         apps = self.apps()
         pods = self.pods()
         return {

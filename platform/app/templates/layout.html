@@ -1,0 +1,30 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>{% block title %}管理后台{% endblock %} · KubeLab</title>
+  <link rel="stylesheet" href="{{ url_for('static', path='vendor/bootstrap.min.css') }}">
+  <link rel="stylesheet" href="{{ url_for('static', path='console.css') }}">
+  <script src="{{ url_for('static', path='console.js') }}" defer></script>
+</head>
+<body>
+  <a class="visually-hidden-focusable skip-link" href="#main">跳至主要内容</a>
+  <aside class="shell-sidebar">
+    <a class="brand" href="{{ url_for('home') }}">Kube<span>Lab</span></a>
+    <nav aria-label="主要功能">
+      {% for key, endpoint, label in [
+        ('overview', 'home', '集群概览'),
+        ('apps', 'ui_apps', '应用管理'),
+        ('deploy', 'ui_new_app', '部署应用'),
+        ('store', 'automation_store', '商城示例')
+      ] %}
+        <a href="{{ url_for(endpoint) }}"{% if active == key %} aria-current="page"{% endif %}>{{ label }}</a>
+      {% endfor %}
+    </nav>
+  </aside>
+  <main id="main" class="shell-main" tabindex="-1">
+    {% block body %}{% endblock %}
+  </main>
+</body>
+</html>
