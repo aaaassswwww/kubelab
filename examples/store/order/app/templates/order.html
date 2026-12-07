@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>商城下单</title>
+  <style>
+    body { max-width: 760px; margin: 2rem auto; padding: 0 1rem; font-family: sans-serif; color: #1f2933; }
+    form { display: grid; gap: 1rem; max-width: 420px; padding: 1.25rem; border: 1px solid #dfe7ef; border-radius: 8px; }
+    label { font-weight: 600; }
+    select, input, button { box-sizing: border-box; width: 100%; padding: .65rem; font: inherit; }
+    button { border: 0; border-radius: 4px; background: #2563a8; color: white; cursor: pointer; }
+    .message { margin: 1rem 0; padding: .75rem 1rem; border-radius: 4px; }
+    .error { background: #fef2f2; color: #991b1b; }
+    .success { background: #ecfdf5; color: #166534; }
+  </style>
+</head>
+<body>
+  <h1>简易下单</h1>
+  {% if error %}
+    <p class="message error" role="alert">{{ error }}</p>
+  {% endif %}
+  {% if order_error %}
+    <p class="message error" role="alert">{{ order_error }}</p>
+  {% endif %}
+  {% if order_result %}
+    <div class="message success" role="status">
+      <strong>{{ order_result.message }}</strong>
+      <p>商品：{{ order_result.product_name }}（{{ order_result.product_id }}）</p>
+      <p>数量：{{ order_result.quantity }}{% if order_result.total is not none %}，合计：{{ order_result.total }}{% endif %}</p>
+    </div>
+  {% endif %}
+  <form method="post" action="/order">
+    <label for="product_id">商品</label>
+    <select id="product_id" name="product_id" required>
+      <option value="">请选择商品</option>
+      {% for product in products %}
+        {% set product_id = product.id or product.sku or product.product_id %}
+        <option value="{{ product_id }}">{{ product.name or product.title or product_id }}</option>
+      {% endfor %}
+    </select>
+    <label for="quantity">数量</label>
+    <input id="quantity" name="quantity" type="number" min="1" value="1" required>
+    <button type="submit">提交下单</button>
+  </form>
+</body>
+</html>
