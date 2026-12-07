@@ -98,6 +98,7 @@ if (refreshControl) {
           refreshFailed = true;
         }
         renderNote();
+        if (!refreshFailed) document.dispatchEvent(new Event("kubelab-status-updated"));
       }
     } finally {
       updating = false;
