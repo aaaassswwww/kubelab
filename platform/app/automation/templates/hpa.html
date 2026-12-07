@@ -1,5 +1,8 @@
 {% extends "layout.html" %}
 {% block title %}{{ name }} 的 CPU HPA{% endblock %}
+{% block page_scripts %}
+  <script type="module" src="{{ url_for('static', path='hpa-charts.js') }}"></script>
+{% endblock %}
 {% block body %}
   <a class="back-link" href="{{ url_for('ui_app_detail', name=name) }}">返回应用详情</a>
   <header class="page-header">
@@ -18,10 +21,21 @@
       {% if error %}<p class="message error" role="alert">{{ error }}</p>{% endif %}
       {% if warning %}<p class="message warning" role="status">{{ warning }}</p>{% endif %}
       {% if hpa %}
+        {% set current = deployment.status.replicas or 0 if deployment.status else 0 %}
+        {% set ready = deployment.status.ready_replicas or 0 if deployment.status else 0 %}
+        <div hidden data-hpa-reading='{{ {
+          "deployment": deployment.metadata.uid,
+          "state": hpa.state,
+          "cpu": hpa.cpu_utilization,
+          "target": hpa.config.target_cpu if hpa.enabled else none,
+          "current": current,
+          "ready": ready,
+          "desired": hpa.desired_replicas,
+        } | tojson }}'></div>
         <dl class="metrics">
           <div><dt>状态</dt><dd>{{ hpa.state }}</dd></div>
-          <div><dt>当前副本</dt><dd>{{ deployment.status.replicas or 0 if deployment.status else 0 }}</dd></div>
-          <div><dt>就绪副本</dt><dd>{{ deployment.status.ready_replicas or 0 if deployment.status else 0 }}</dd></div>
+          <div><dt>当前副本</dt><dd>{{ current }}</dd></div>
+          <div><dt>就绪副本</dt><dd>{{ ready }}</dd></div>
           <div><dt>HPA 期望副本</dt><dd>{{ hpa.desired_replicas if hpa.desired_replicas is not none else '—' }}</dd></div>
           <div><dt>当前 CPU 使用率</dt><dd>{{ (hpa.cpu_utilization ~ '%') if hpa.cpu_utilization is not none else '—' }}</dd></div>
         </dl>
@@ -42,6 +56,43 @@
         {% endif %}
       </div>
     </details>
+  </section>
+
+  <section class="panel section-gap" data-hpa-trends hidden>
+    <div class="list-toolbar">
+      <h2>HPA 实时趋势</h2>
+      <p class="muted small">最近 10 分钟的观测数据</p>
+    </div>
+    <div class="hpa-chart-grid">
+      <figure class="hpa-chart">
+        <figcaption id="cpu-chart-title">CPU 使用率（%）</figcaption>
+        <ul class="hpa-chart-legend">
+          <li><span class="chart-key chart-key-cpu" aria-hidden="true"></span>实际使用率</li>
+          <li><span class="chart-key chart-key-target" aria-hidden="true"></span>目标使用率</li>
+        </ul>
+        <div class="hpa-plot">
+          <canvas data-hpa-chart="cpu" role="img" aria-labelledby="cpu-chart-title"></canvas>
+          <p class="hpa-plot-empty" data-chart-empty="cpu" hidden>等待 CPU 指标</p>
+        </div>
+      </figure>
+      <figure class="hpa-chart">
+        <figcaption id="replicas-chart-title">副本数量</figcaption>
+        <ul class="hpa-chart-legend">
+          <li><span class="chart-key chart-key-desired" aria-hidden="true"></span>期望</li>
+          <li><span class="chart-key chart-key-current" aria-hidden="true"></span>当前</li>
+          <li><span class="chart-key chart-key-ready" aria-hidden="true"></span>就绪</li>
+        </ul>
+        <div class="hpa-plot">
+          <canvas data-hpa-chart="replicas" role="img" aria-labelledby="replicas-chart-title"></canvas>
+          <p class="hpa-plot-empty" data-chart-empty="replicas" hidden>等待副本数据</p>
+        </div>
+      </figure>
+    </div>
+    <div class="hpa-history">
+      <h3>状态变化</h3>
+      <ol data-hpa-history></ol>
+      <p class="muted small mb-0" data-hpa-history-empty>等待状态数据</p>
+    </div>
   </section>
 
   {% if fields %}
