@@ -35,7 +35,7 @@ python -m uvicorn app.main:app --reload --port 8000
 
 ## 本地运行商城服务
 
-每个服务各有依赖和入口。进入相应目录后安装 `requirements.txt`，使用 `python -m uvicorn app.main:app --reload --port <端口>` 启动。建议商品、库存、订单服务分别使用 8001、8002、8003 端口，避免本地开发时冲突。订单服务已提供下单页面和订单接口，商品和库存服务目前提供 `/healthz`。
+每个服务各有依赖和入口。进入相应目录后安装 `requirements.txt`，使用 `python -m uvicorn app.main:app --reload --port <端口>` 启动。商品、库存、订单默认对应 8001、8002、8003 端口。模拟下单流程见[商城示例](examples/store/README.md)，扩缩容演示见[负载脚本说明](scripts/README.md)。
 
 ## 协作约定
 
