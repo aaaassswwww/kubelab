@@ -64,6 +64,20 @@ class HpaControllerTests(unittest.TestCase):
         self.resources.metrics.list_namespaced_custom_object.side_effect = ApiException(status=503)
         self.assertEqual(self.controller.status(self.deployment).state, "暂未生效")
         self.assertIn("metrics-server", self.controller.metrics_warning())
+
+        for able_reason, limit_reason, expected in (
+            ("ScaleDownStabilized", "TooManyReplicas", "等待缩容"),
+            ("ReadyForNewScale", "TooManyReplicas", "扩容受副本上限限制"),
+            ("ReadyForNewScale", "TooFewReplicas", "缩容受副本下限限制"),
+        ):
+            with self.subTest(able_reason=able_reason, limit_reason=limit_reason):
+                autoscaler.status.conditions = [
+                    client.V2HorizontalPodAutoscalerCondition(type="AbleToScale", status="True", reason=able_reason),
+                    client.V2HorizontalPodAutoscalerCondition(type="ScalingActive", status="True"),
+                    client.V2HorizontalPodAutoscalerCondition(type="ScalingLimited", status="True", reason=limit_reason),
+                ]
+                self.assertEqual(self.controller.status(self.deployment).state, expected)
+
         self.assertFalse(self.controller.configure(self.deployment, HpaConfig(), keep_existing=True))
         self.resources.autoscaling.patch_namespaced_horizontal_pod_autoscaler.assert_not_called()
         self.resources.apps.patch_namespaced_deployment.assert_not_called()

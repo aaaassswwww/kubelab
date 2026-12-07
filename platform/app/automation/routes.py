@@ -1,13 +1,18 @@
 from contextlib import asynccontextmanager
 from pathlib import Path
+from typing import Literal
 
-from fastapi import APIRouter, Form, Request
-from fastapi.responses import HTMLResponse, RedirectResponse
+from fastapi import APIRouter, Form, HTTPException, Request
+from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
+from pydantic import BaseModel
 
 from app.automation.access import PortForwarder
 from app.automation.hpa import MAX_INT32, HpaConfig, HpaController
+from app.automation.live import app_events
+from app.automation.load import ProductLoad
 from app.automation.store import StoreDeployer, StoreResult, store_components
+from app.cluster.operations import NAME_PATTERN
 from app.cluster.resources import API_ERRORS, ClusterError, api_error, connect
 
 
@@ -37,6 +42,16 @@ def page(request: Request, template: str, error: ClusterError | None = None, **c
 @router.get("/apps", response_class=HTMLResponse)
 def automation_apps(request: Request):
     return RedirectResponse(request.url_for("ui_apps"), status_code=303)
+
+
+@router.get("/apps/{name}/events")
+async def automation_app_events(name: str, detail: bool = False):
+    if len(name) > 63 or not NAME_PATTERN.fullmatch(name):
+        raise HTTPException(422, "无效的应用名称。")
+    return StreamingResponse(
+        app_events(name, detail), media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache, no-transform", "X-Accel-Buffering": "no"},
+    )
 
 
 @router.get("/apps/{name}/hpa", response_class=HTMLResponse)
@@ -105,3 +120,36 @@ def automation_deploy_store(request: Request):
         results = [StoreResult(component, error=str(error)) for component in components]
         return page(request, "store.html", error, results=results)
     return page(request, "store.html", results=results)
+
+
+class LoadCommand(BaseModel):
+    action: Literal["start", "stop"]
+    uid: str = ""
+
+
+@router.get("/store/product-load")
+def product_load_status():
+    try:
+        with connect() as resources:
+            return ProductLoad(resources).status()
+    except ClusterError as error:
+        raise HTTPException(error.status_code, str(error)) from error
+    except API_ERRORS as error:
+        mapped = api_error("读取压力测试状态", error)
+        raise HTTPException(mapped.status_code, str(mapped)) from error
+
+
+@router.post("/store/product-load")
+def product_load_command(request: Request, command: LoadCommand):
+    origin = request.headers.get("origin")
+    if origin and origin != f"{request.url.scheme}://{request.url.netloc}":
+        raise HTTPException(403, "请从 KubeLab 页面操作压力测试。")
+    try:
+        with connect() as resources:
+            load = ProductLoad(resources)
+            return load.start() if command.action == "start" else load.stop(command.uid)
+    except ClusterError as error:
+        raise HTTPException(error.status_code, str(error)) from error
+    except API_ERRORS as error:
+        mapped = api_error("操作压力测试", error)
+        raise HTTPException(mapped.status_code, str(mapped)) from error

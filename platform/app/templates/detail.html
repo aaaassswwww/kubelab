@@ -4,19 +4,24 @@
   <a class="back-link" href="{{ url_for('ui_apps') }}">返回应用列表</a>
   <header class="page-header">
     <div><h1>{{ name }}</h1>{% if application %}<p><code>{{ application.image or '—' }}</code></p>{% endif %}</div>
-    {% if application %}
-      <div class="actions">
-        <a class="btn btn-outline-secondary" href="{{ url_for('ui_app_detail', name=name) }}">刷新状态</a>
-        {% if can_open and application.ready_replicas %}
-          <a class="btn btn-primary" href="{{ url_for('automation_open_app', name=name) }}" target="_blank" rel="noopener noreferrer">打开应用</a>
-        {% endif %}
-      </div>
-    {% endif %}
+    <div class="actions">
+      {% with live_url=url_for('automation_app_events', name=name).include_query_params(detail=1) %}
+        {% include "status_refresh.html" %}
+      {% endwith %}
+      <a class="btn btn-outline-secondary" href="{{ url_for('ui_app_detail', name=name) }}" data-refresh-now>刷新状态</a>
+      <span id="application-access" data-refresh-region>
+      {% if application and can_open and application.ready_replicas %}
+        <a class="btn btn-primary" href="{{ url_for('automation_open_app', name=name) }}" target="_blank" rel="noopener noreferrer">打开应用</a>
+      {% endif %}
+      </span>
+    </div>
   </header>
-  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
   {% if created and application %}
     <p class="alert alert-success" role="status">Deployment 和 Service 已创建。可刷新此页查看 Pod 是否就绪。</p>
   {% endif %}
+  {% if name == 'store-product' %}{% include "product_load.html" %}{% endif %}
+  <div id="application-status" data-refresh-region>
+  {% if error %}<p class="alert alert-danger" role="alert">{{ error }}</p>{% endif %}
   {% if application %}
     <div class="row g-3 mb-3">
       <div class="col-lg-7">
@@ -64,6 +69,7 @@
             <div><dt>最小 / 最大副本</dt><dd>{{ hpa.config.min_replicas }} / {{ hpa.config.max_replicas }}</dd></div>
           {% endif %}
         </dl>
+        {% if hpa.hint %}<p class="muted mt-2 mb-0">{{ hpa.hint }}</p>{% endif %}
       {% endif %}
     </section>
     <section class="panel section-gap">
@@ -106,4 +112,5 @@
       {% endif %}
     </section>
   {% endif %}
+  </div>
 {% endblock %}

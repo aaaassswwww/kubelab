@@ -75,6 +75,7 @@ class ManagedResources:
         self.apps = client.AppsV1Api(api_client)
         self.core = client.CoreV1Api(api_client)
         self.autoscaling = client.AutoscalingV2Api(api_client)
+        self.batch = client.BatchV1Api(api_client)
         self.metrics = client.CustomObjectsApi(api_client)
 
     def list_deployments(self) -> list[client.V1Deployment]:

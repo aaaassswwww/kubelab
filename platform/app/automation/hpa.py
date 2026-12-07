@@ -43,6 +43,7 @@ class HpaStatus:
     cpu_utilization: int | None = None
     desired_replicas: int | None = None
     conditions: tuple[client.V2HorizontalPodAutoscalerCondition, ...] = ()
+    hint: str | None = None
 
 
 def cpu_resource(metrics):
@@ -181,18 +182,29 @@ class HpaController:
             return HpaStatus(config, True, "等待控制器同步")
 
         conditions = tuple(status.conditions or [])
-        flags = {condition.type: condition.status for condition in conditions}
-        if "False" in (flags.get("AbleToScale"), flags.get("ScalingActive")):
-            state = "暂未生效"
-        elif flags.get("ScalingActive") != "True":
+        by_type = {condition.type: condition for condition in conditions}
+        able = by_type.get("AbleToScale")
+        active = by_type.get("ScalingActive")
+        limited = by_type.get("ScalingLimited")
+        hint = None
+        if able and able.status == "False":
+            state, hint = "暂未生效", "HPA 暂时无法调整副本数。"
+        elif active and active.status == "False":
+            state, hint = "暂未生效", "HPA 暂时无法根据 CPU 指标计算副本数。"
+        elif not active or active.status != "True":
             state = "等待 CPU 指标"
-        elif flags.get("ScalingLimited") == "True":
-            state = "运行中（达到副本上下限）"
+        elif able and able.status == "True" and able.reason == "ScaleDownStabilized":
+            state, hint = "等待缩容", "HPA 正在等待缩容稳定窗口结束，暂时保留近期建议的副本数。"
+        elif limited and limited.status == "True":
+            state = {
+                "TooManyReplicas": "扩容受副本上限限制",
+                "TooFewReplicas": "缩容受副本下限限制",
+            }.get(limited.reason, "伸缩受到限制")
         else:
             state = "运行中"
         cpu = cpu_resource(status.current_metrics)
         return HpaStatus(config, True, state, cpu.current.average_utilization if cpu else None,
-                         status.desired_replicas, conditions)
+                         status.desired_replicas, conditions, hint)
 
     def metrics_warning(self) -> str | None:
         try:
