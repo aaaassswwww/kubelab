@@ -1,25 +1,18 @@
 # 服务接口约定
 
-在开发业务接口前，由商品、库存和订单服务负责人共同确定并记录：
-
-| 项目 | 待确定内容 |
-| --- | --- |
-| 商品查询 | 路径、商品标识、返回字段、无商品时的响应 |
-| 库存查询 | 路径、商品标识、返回字段、库存不足时的响应 |
-| 模拟下单 | 路径、请求字段、返回字段、上游失败时的响应 |
-| 服务访问 | 集群内 Service 名称与端口 |
-| 健康检查 | 统一使用 `/healthz` |
-
-订单服务当前采用以下业务接口：
-
 | 服务 | 方法与路径 | 说明 |
 | --- | --- | --- |
-| 商品 | `GET /api/products`、`GET /api/products/{product_id}` | 商品列表或详情应包含 `id`/`sku`/`product_id`、`name`/`title` 和可选 `price`；兼容读取 `/products` 和 `/products/{product_id}` |
-| 库存 | `GET /api/inventory/{product_id}` | 响应应包含 `available`、`stock`、`quantity` 或 `inventory` 数量；兼容读取 `/inventory/{product_id}` |
-| 订单 | `POST /api/orders` | JSON 字段为 `product_id` 和正整数 `quantity`；成功返回订单摘要，库存不足返回 409，参数错误返回 422 |
-| 订单页面 | `GET /`、`POST /order` | 页面表单提交商品和数量；下单结果不持久化 |
+| 商品列表 | `GET /api/products` | 返回商品对象数组。每个对象包含字符串 `id`、`name` 和数值 `price`。 |
+| 商品详情 | `GET /api/products/{product_id}` | 返回单个商品对象。未知商品返回 404。 |
+| 库存 | `GET /api/inventory/{product_id}` | 返回字符串 `product_id` 和非负整数 `available`。已知商品售罄时返回 200 和库存 0。未知商品返回 404。 |
+| 订单 | `POST /api/orders` | 接收 `product_id` 和正整数 `quantity`。成功返回订单摘要，库存不足返回 409，参数错误返回 422。 |
+| 订单页面 | `GET /`、`POST /order` | 显示商品列表并提交模拟订单。每笔订单都查询预置库存，库存数量固定。 |
 
-订单数据不持久化；下单页面由订单服务提供。本文件只记录协作事项，不预先将尚未商定的 API 路径写成正式契约。
+| 商品 ID | 名称 | 单价 | 库存 |
+| --- | --- | --- | --- |
+| `p1` | 无线鼠标 | 10 | 5 |
+| `p2` | USB 键盘 | 25 | 12 |
+| `p3` | 显示器支架 | 40 | 0 |
 
 ## 商城部署约定
 
