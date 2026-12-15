@@ -16,8 +16,8 @@
       </span>
     </div>
   </header>
-  {% if created and application %}
-    <p class="alert alert-success" role="status">Deployment 和 Service 已创建。可刷新此页查看 Pod 是否就绪。</p>
+  {% if notice and application %}
+    <p class="alert alert-success" role="status">{{ notice }}</p>
   {% endif %}
   {% if name == 'store-product' %}{% include "product_load.html" %}{% endif %}
   <div id="application-status" data-refresh-region>
@@ -73,6 +73,75 @@
         {% if hpa.hint %}<p class="muted mt-2 mb-0">{{ hpa.hint }}</p>{% endif %}
       {% endif %}
     </section>
+    <section class="panel section-gap" aria-label="滚动更新">
+      <div class="list-toolbar">
+        <h2>滚动更新与修订历史</h2>
+        {% if rollout and rollout.current_revision %}
+          <span class="muted small">当前修订版本 {{ rollout.current_revision }}</span>
+        {% endif %}
+      </div>
+      {% if rollout_error %}
+        <p class="alert alert-warning mb-0" role="status">{{ rollout_error }}</p>
+      {% elif rollout %}
+        <dl class="metrics">
+          <div><dt>更新状态</dt><dd>{{ rollout.state }}</dd></div>
+          <div><dt>已更新副本</dt><dd>{{ rollout.updated_replicas }} / {{ rollout.desired_replicas }}</dd></div>
+          <div><dt>就绪副本</dt><dd>{{ rollout.ready_replicas }} / {{ rollout.desired_replicas }}</dd></div>
+          <div><dt>可用副本</dt><dd>{{ rollout.available_replicas }} / {{ rollout.desired_replicas }}</dd></div>
+        </dl>
+        {% if rollout.hint %}<p class="muted mt-2 mb-0">{{ rollout.hint }}</p>{% endif %}
+        {% if rollout.revisions %}
+          <div class="table-responsive mt-3">
+            <table class="table align-middle mb-0">
+              <thead><tr><th scope="col">修订版本</th><th scope="col">镜像</th><th scope="col">副本（就绪 / 期望）</th><th scope="col">变更说明</th><th scope="col">创建时间</th><th scope="col">操作</th></tr></thead>
+              <tbody>
+                {% for revision in rollout.revisions %}
+                  <tr>
+                    <th scope="row">#{{ revision.number }}{% if revision.current %} <span class="status status-good">当前</span>{% endif %}</th>
+                    <td><code>{{ revision.image or '—' }}</code></td>
+                    <td>{{ revision.ready_replicas }} / {{ revision.desired_replicas }}</td>
+                    <td>{{ revision.change_cause or '—' }}</td>
+                    <td>{{ revision.created_at or '—' }}</td>
+                    <td>
+                      {% if revision.current %}
+                        <span class="muted">当前版本</span>
+                      {% else %}
+                        <form method="post" action="{{ url_for('ui_rollback_app', name=name) }}" data-pending="正在回滚…">
+                          <input type="hidden" name="revision" value="{{ revision.number }}">
+                          <button class="btn btn-sm btn-outline-primary" type="submit">回滚到此版本</button>
+                        </form>
+                      {% endif %}
+                    </td>
+                  </tr>
+                {% endfor %}
+              </tbody>
+            </table>
+          </div>
+        {% else %}
+          <p class="muted mt-3 mb-0">暂无修订历史。首次滚动更新后会生成可回滚的版本。</p>
+        {% endif %}
+      {% endif %}
+    </section>
+  {% endif %}
+  </div>
+  {% if application %}
+    <section class="panel section-gap" aria-label="更新镜像">
+      <h2>更新镜像</h2>
+      <form class="fields" method="post" action="{{ url_for('ui_update_image', name=name) }}" data-pending="正在更新…">
+        <label>新镜像地址
+          <input class="form-control" name="image" value="{{ image_field if image_field is not none else (application.image or '') }}" placeholder="nginx:stable" required>
+        </label>
+        <button class="btn btn-primary" type="submit">更新镜像</button>
+      </form>
+      <p class="muted mt-2">更新会保留副本数、资源规格、环境变量和 HPA 配置，由 Kubernetes 滚动替换 Pod。</p>
+      <form class="actions mt-3" method="post" action="{{ url_for('ui_restart_app', name=name) }}" data-pending="正在重启…">
+        <button class="btn btn-outline-secondary" type="submit">滚动重启</button>
+        <span class="muted small">只替换 Pod 实例，不修改当前镜像。</span>
+      </form>
+    </section>
+  {% endif %}
+  <div id="application-runtime" data-refresh-region>
+  {% if application %}
     <section class="panel section-gap">
       <h2>Pod <span class="small muted">({{ application.pods | length }})</span></h2>
       {% if application.pods %}
