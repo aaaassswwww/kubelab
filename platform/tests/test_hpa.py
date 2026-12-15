@@ -58,11 +58,17 @@ class HpaControllerTests(unittest.TestCase):
             status=client.V2HorizontalPodAutoscalerStatus(
                 desired_replicas=1, current_replicas=1,
                 conditions=[client.V2HorizontalPodAutoscalerCondition(type="ScalingActive", status="False")],
+                current_metrics=[client.V2MetricStatus(type="Resource", resource=client.V2ResourceMetricStatus(
+                    name="cpu", current=client.V2MetricValueStatus(average_utilization=331, average_value="331m"),
+                ))],
             ),
         )
         self.list_hpas.return_value.items = [autoscaler]
         self.resources.metrics.list_namespaced_custom_object.side_effect = ApiException(status=503)
-        self.assertEqual(self.controller.status(self.deployment).state, "暂未生效")
+        inactive = self.controller.status(self.deployment)
+        self.assertEqual(inactive.state, "暂未生效")
+        self.assertIsNone(inactive.cpu_utilization)
+        self.assertIsNone(inactive.cpu_average_millicores)
         self.assertIn("metrics-server", self.controller.metrics_warning())
 
         for able_reason, limit_reason, expected in (
@@ -76,7 +82,10 @@ class HpaControllerTests(unittest.TestCase):
                     client.V2HorizontalPodAutoscalerCondition(type="ScalingActive", status="True"),
                     client.V2HorizontalPodAutoscalerCondition(type="ScalingLimited", status="True", reason=limit_reason),
                 ]
-                self.assertEqual(self.controller.status(self.deployment).state, expected)
+                state = self.controller.status(self.deployment)
+                self.assertEqual(state.state, expected)
+                self.assertEqual(state.cpu_utilization, 331)
+                self.assertEqual(state.cpu_average_millicores, 331)
 
         self.assertFalse(self.controller.configure(self.deployment, HpaConfig(), keep_existing=True))
         self.resources.autoscaling.patch_namespaced_horizontal_pod_autoscaler.assert_not_called()

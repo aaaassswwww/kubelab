@@ -1,0 +1,8 @@
+<div>
+  <dt>HPA CPU 使用率</dt>
+  <dd>{{ (hpa.cpu_utilization ~ '%') if hpa.cpu_utilization is not none else '暂不可用' }}</dd>
+</div>
+<div>
+  <dt>每 Pod 平均 CPU 用量</dt>
+  <dd>{{ ('%g' | format(hpa.cpu_average_millicores)) ~ ' mCPU' if hpa.cpu_average_millicores is not none else '暂不可用' }}</dd>
+</div>

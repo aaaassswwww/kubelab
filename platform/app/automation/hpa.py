@@ -44,6 +44,7 @@ class HpaStatus:
     desired_replicas: int | None = None
     conditions: tuple[client.V2HorizontalPodAutoscalerCondition, ...] = ()
     hint: str | None = None
+    cpu_average_millicores: float | None = None
 
 
 def cpu_resource(metrics):
@@ -202,9 +203,17 @@ class HpaController:
             }.get(limited.reason, "伸缩受到限制")
         else:
             state = "运行中"
-        cpu = cpu_resource(status.current_metrics)
-        return HpaStatus(config, True, state, cpu.current.average_utilization if cpu else None,
-                         status.desired_replicas, conditions, hint)
+        cpu = cpu_resource(status.current_metrics) if active and active.status == "True" else None
+        reading = cpu.current if cpu else None
+        average = reading.average_value if reading else None
+        return HpaStatus(
+            config, True, state,
+            cpu_utilization=reading.average_utilization if reading else None,
+            desired_replicas=status.desired_replicas,
+            conditions=conditions,
+            hint=hint,
+            cpu_average_millicores=float(parse_quantity(average) * 1000) if average is not None else None,
+        )
 
     def metrics_warning(self) -> str | None:
         try:

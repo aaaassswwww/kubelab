@@ -43,9 +43,11 @@ $manifest = @{
     }
 }
 
+$created = $false
 try {
     $manifest | ConvertTo-Json -Depth 12 -Compress | & $kubectl @clusterArgs create -f -
     if ($LASTEXITCODE -ne 0) { throw "Cannot create Job $name." }
+    $created = $true
     $deadline = (Get-Date).AddSeconds(90)
     $podName = $null
     do {
@@ -69,6 +71,8 @@ try {
     & $kubectl @clusterArgs wait "job/$name" --for=condition=Complete --timeout=20s
     if ($LASTEXITCODE -ne 0) { throw "Job $name did not finish successfully." }
 } finally {
-    & $kubectl @clusterArgs delete "job/$name" --ignore-not-found --wait=false
-    if ($LASTEXITCODE -ne 0) { Write-Warning "Cleanup failed for Job $name. Kubernetes will expire it after it finishes." }
+    if ($created) {
+        & $kubectl @clusterArgs delete "job/$name" --ignore-not-found --wait=false
+        if ($LASTEXITCODE -ne 0) { Write-Warning "Cleanup failed for Job $name. Kubernetes will expire it after it finishes." }
+    }
 }
