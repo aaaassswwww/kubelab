@@ -1,19 +1,30 @@
-"""Run inside the temporary Kubernetes Job started by product-load.ps1."""
+"""Run inside the temporary Kubernetes Job started by the web panel or PowerShell."""
 
+import json
+import re
 import sys
 import time
+from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
 from http.client import HTTPConnection, HTTPException
+
+
+# 脚本同时作为独立文本注入压测 Job；输出约定由平台从日志读取。
+# 限制副本名为本商城生成的 DNS 标识，异常响应头归入未识别计数。
+# 保留人可读的统计行，现有命令行流程仍可以跟踪结果。
+REPORT_PREFIX = "KUBELAB_LOAD_REPORT "
+POD_NAME = re.compile(r"[a-z0-9](?:[-a-z0-9]*[a-z0-9])?")
 
 
 # 每个线程发送请求直到同一单调时钟截止时间。
 # 每次请求单独建立 TCP 连接，便于观察 ClusterIP 对连接的分发。
 # 每个线程单独累计计数，结束时再统一汇总。
-def send_requests(deadline: float, path: str) -> tuple[int, int]:
+def send_requests(deadline: float, path: str) -> tuple[int, int, Counter[str]]:
     # 各线程用实际剩余时间作为 HTTP 超时上界。
     # 客户端重用参数，每次连接都从服务端点重新出发。
     # 线程执行结束后返回该线程的成功与失败计数。
     succeeded = failed = 0
+    by_pod: Counter[str] = Counter()
     while (remaining := deadline - time.monotonic()) > 0:
         connection = HTTPConnection("store-product", 8000, timeout=min(3, remaining))
         try:
@@ -25,6 +36,11 @@ def send_requests(deadline: float, path: str) -> tuple[int, int]:
             # finally 负责关闭 HTTP 连接以释放描述符。
             if response.status == 200:
                 succeeded += 1
+                # 旧镜像没有响应头时仍会增加 HTTP 200 总数。
+                # 归属统计只收录格式可识别的 Pod 名称。
+                pod = response.getheader("X-Kubelab-Pod") or ""
+                if len(pod) <= 253 and POD_NAME.fullmatch(pod):
+                    by_pod[pod] += 1
             else:
                 failed += 1
                 time.sleep(0.1)
@@ -35,7 +51,7 @@ def send_requests(deadline: float, path: str) -> tuple[int, int]:
             time.sleep(0.1)
         finally:
             connection.close()
-    return succeeded, failed
+    return succeeded, failed, by_pod
 
 
 # 此脚本由 PowerShell 命令和网页 Job 共用。
@@ -55,8 +71,23 @@ def main() -> int:
         totals = [request.result() for request in requests]
     succeeded = sum(result[0] for result in totals)
     failed = sum(result[1] for result in totals)
+    # 汇总在所有线程退出之后执行，分布与成功总数来自同一轮采样。
+    # 未归属的成功请求在报告中保留，便于识别旧镜像或缺失的响应头。
+    by_pod: Counter[str] = Counter()
+    for _, _, counts in totals:
+        by_pod.update(counts)
+    report = {
+        "version": 1,
+        "succeeded": succeeded,
+        "failed": failed,
+        "unattributed": succeeded - sum(by_pod.values()),
+        "pods": dict(by_pod),
+    }
     rate = succeeded / (time.monotonic() - start)
     print(f"HTTP 200: {succeeded}, failed: {failed}, HTTP 200/s: {rate:.1f}", flush=True)
+    # 报告只写一行，平台可以通过少量尾部日志读取。
+    # 零成功时也输出已有计数，再用非零状态向 Job 标记失败。
+    print(REPORT_PREFIX + json.dumps(report, separators=(",", ":")), flush=True)
     return 0 if succeeded else 1
 
 

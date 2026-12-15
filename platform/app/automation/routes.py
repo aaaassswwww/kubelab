@@ -181,7 +181,9 @@ class LoadCommand(BaseModel):
 def product_load_status():
     try:
         with connect() as resources:
-            return ProductLoad(resources).status()
+            # 浏览器 GET 可以同时读取终态任务日志中的汇总。
+            # POST 动作继续返回轻量的任务状态，让每次轮询各自按需查询。
+            return ProductLoad(resources).status(include_report=True)
     except ClusterError as error:
         raise HTTPException(error.status_code, str(error)) from error
     except API_ERRORS as error:

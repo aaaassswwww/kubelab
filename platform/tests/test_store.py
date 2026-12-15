@@ -60,6 +60,12 @@ class StoreDeployerTests(unittest.TestCase):
         self.assertIn("Service", product.error)
         self.assertIsNone(inventory.error)
         self.assertIsNone(order.error)
+        product_spec = self.resources.ensure_deployment.call_args_list[0].args[0]["spec"]["template"]["spec"]
+        inventory_spec = self.resources.ensure_deployment.call_args_list[1].args[0]["spec"]["template"]["spec"]
+        self.assertEqual(product_spec["containers"][0]["env"], [{
+            "name": "KUBELAB_POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}},
+        }])
+        self.assertEqual(inventory_spec["containers"][0]["env"], [])
         hpa.assert_not_called()
         originals = self.deployments.copy()
 

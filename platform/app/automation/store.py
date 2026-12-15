@@ -124,6 +124,16 @@ class StoreDeployer:
     def _deploy_component(self, component: StoreComponent) -> StoreResult:
         result = StoreResult(component)
         labels = {**managed_labels(component.name), PART_OF: STORE_PART}
+        # 商品 Pod 只读取自己的元数据，镜像可复用于任意副本。
+        # 使用 fieldRef 让新副本获得真实的 Pod 名称。
+        # 默认订单和库存环境变量保持原有服务发现配置。
+        # 商城重试仍保留旧部署，更新镜像和模板可通过清理后重新部署。
+        environment = [{"name": name, "value": value} for name, value in component.env]
+        if component.name == PRODUCT_NAME:
+            environment.append({
+                "name": "KUBELAB_POD_NAME",
+                "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}},
+            })
         step = "Deployment"
         try:
             deployment, created = self.resources.ensure_deployment({
@@ -147,7 +157,7 @@ class StoreDeployer:
                             "image": component.image,
                             "imagePullPolicy": "IfNotPresent",
                             "ports": [{"name": "http", "containerPort": STORE_PORT}],
-                            "env": [{"name": name, "value": value} for name, value in component.env],
+                            "env": environment,
                             # 请求量用于节点调度和 HPA 的利用率计算。
                             # 上限限制单容器对演示节点的 CPU 和内存占用。
                             # HTTP 健康端点准备好后，该 Pod 才会成为 Service 后端。

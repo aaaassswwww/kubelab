@@ -7,4 +7,20 @@
     <button class="btn btn-primary" type="button" data-load-start disabled>开始压力测试</button>
     <button class="btn btn-outline-danger" type="button" data-load-stop disabled>停止压力测试</button>
   </div>
+  <p class="muted mt-3 mb-0" role="status" data-report-unavailable hidden>当前任务的压测报告暂不可用。</p>
+  <section class="mt-4" data-load-report hidden>
+    <h3>最近一次压测的流量分布</h3>
+    <dl class="metrics">
+      <div><dt>成功请求</dt><dd data-report-field="succeeded"></dd></div>
+      <div><dt>失败请求</dt><dd data-report-field="failed"></dd></div>
+      <div><dt>未识别 Pod 的成功请求</dt><dd data-report-field="unattributed"></dd></div>
+    </dl>
+    <p class="muted mb-0" data-report-unattributed hidden>本轮没有识别到应答 Pod。</p>
+    <div class="table-responsive" data-report-details hidden>
+      <table class="table table-sm align-middle mb-0">
+        <thead><tr><th scope="col">应答 Pod</th><th scope="col">成功请求</th></tr></thead>
+        <tbody data-report-pods></tbody>
+      </table>
+    </div>
+  </section>
 </section>
