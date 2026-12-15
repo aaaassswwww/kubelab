@@ -12,6 +12,8 @@
 
 两种入口都在 `kubelab` 命名空间创建临时 Job，复用商品服务的 Python 镜像，并通过商品 Service 的集群 DNS 地址向 `/api/products/p1` 建立独立 HTTP 连接。网页任务完成后会保留状态约两分钟，随后由 Kubernetes 清理。PowerShell 脚本打印请求统计后清理 Job，也可按 Ctrl+C 提前停止。
 
+网页压测结束后，商品详情和 HPA 页面会显示「最近一次压测的流量分布」，包括成功总数、失败总数、归属未识别的成功数及各应答 Pod 的成功数。PowerShell 的日志末尾也包含相同的结构化数据。使用旧商品镜像或没有注入 Pod 名的旧部署时，成功请求会计入未识别数。要启用分 Pod 统计，重新构建商品镜像，在应用管理中删除旧的 `store-product`，再一键部署商城补齐商品组件。
+
 在另一个 PowerShell 窗口观察 HPA，或在 KubeLab 打开商品服务的 HPA 页面查看 CPU 用量和副本数：
 
 ```powershell

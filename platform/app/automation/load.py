@@ -4,6 +4,7 @@
 # 浏览器页面仅在商品就绪后允许提交有效任务。
 # 固定名称用于在各浏览器标签页共享同一个任务状态。
 # 操作 UID 用来区分先前任务与后续同名运行。
+import json
 from pathlib import Path
 from uuid import uuid4
 
@@ -11,8 +12,9 @@ from kubernetes import client
 from kubernetes.client.exceptions import ApiException
 
 from app.automation.store import PRODUCT_NAME, STORE_PART
+from app.cluster.operations import NAME_PATTERN
 from app.cluster.resources import (
-    APP_NAME, PART_OF, REQUEST_TIMEOUT, ClusterError, ManagedResources,
+    API_ERRORS, APP_NAME, PART_OF, REQUEST_TIMEOUT, ClusterError, ManagedResources,
     deployment_owner, require_same_deployment,
 )
 
@@ -27,6 +29,41 @@ CONCURRENCY = 16
 DURATION_SECONDS = 50
 WORKLOAD = Path(__file__).resolve().parents[3] / "scripts" / "product-load.py"
 FINISHED = {"completed", "failed"}
+
+
+# 前缀及版本必须与独立运行的 scripts/product-load.py 一致。
+# 只读 Job 末尾需要的少量日志，避免把大段日志交给浏览器。
+# 请求总数与 Pod 归属总数描述同一轮运行。
+# 兼容旧任务日志，识别不到报告的版本时继续展示原 Job 状态。
+REPORT_PREFIX = "KUBELAB_LOAD_REPORT "
+
+
+def _parse_report(logs: str) -> dict | None:
+    # 任务结束时会输出单行 JSON，人可读进度行继续保留。
+    # 从末尾寻找记录，避免把应用日志中的其他 JSON 当成报告。
+    line = next((item for item in reversed(logs.splitlines()) if item.startswith(REPORT_PREFIX)), None)
+    if line is None:
+        return None
+    try:
+        report = json.loads(line.removeprefix(REPORT_PREFIX))
+    except (ValueError, RecursionError):
+        return None
+    if not isinstance(report, dict) or report.get("version") != 1:
+        return None
+
+    # 拒绝不完整的计数和格式异常的 Pod 名称。
+    # total 校验保留未识别请求，使报告对旧镜像仍有可解释的结果。
+    # 布尔值属于 Python 的 int 子类，因此明确检查实际字段类型。
+    counts = {key: report.get(key) for key in ("succeeded", "failed", "unattributed")}
+    pods = report.get("pods")
+    if any(type(value) is not int or value < 0 for value in counts.values()) or not isinstance(pods, dict):
+        return None
+    if any(len(name) > 253 or not NAME_PATTERN.fullmatch(name) or type(count) is not int or count < 1
+           for name, count in pods.items()):
+        return None
+    if sum(pods.values()) + counts["unattributed"] != counts["succeeded"]:
+        return None
+    return {**counts, "pods": pods}
 
 
 # Job 可能还未创建，也可能刚接受删除请求。
@@ -85,8 +122,43 @@ class ProductLoad:
             raise ClusterError("已有同名 Job，归属与 KubeLab 网页压力测试不符。", 409)
         return job
 
-    def status(self) -> dict:
-        return _status(self._job())
+    def status(self, *, include_report: bool = False) -> dict:
+        job = self._job()
+        result = _status(job)
+        # 控制命令只需 Job 状态，避免为启动和停止请求额外读取日志。
+        # 只有任务结束才有完整报告；正在运行和停止中的任务不读取报告。
+        # 日志读取与 Kubernetes 的任务状态分开，旧任务也保持可见。
+        if include_report and result["phase"] in FINISHED:
+            result["report"] = self._report(job)
+        return result
+
+    def _report(self, job: client.V1Job) -> dict | None:
+        # 控制器为 Job Pod 插入 UID 标签，避免访问上一轮同名任务。
+        # 再核对 owner reference，以关联可信的 Kubernetes 父对象。
+        # 调度重试有时会留下多个 Pod，只查看已结束且属于当前 Job 的候选。
+        # TTL 清理或 pod/log RBAC 限制不应抹掉任务本身的完成状态。
+        uid = job.metadata.uid
+        try:
+            pods = self.resources.core.list_namespaced_pod(
+                self.resources.namespace, label_selector=f"batch.kubernetes.io/controller-uid={uid}",
+                _request_timeout=REQUEST_TIMEOUT,
+            ).items
+            for pod in pods:
+                if not pod.status or pod.status.phase not in {"Succeeded", "Failed"}:
+                    continue
+                if not any(owner.kind == "Job" and owner.uid == uid for owner in pod.metadata.owner_references or []):
+                    continue
+                # 压测任务的容器名与 Job 模板一致。
+                # 边界内读取与报告结构校验共同约束下发给页面的数据。
+                logs = self.resources.core.read_namespaced_pod_log(
+                    pod.metadata.name, self.resources.namespace, container="load",
+                    tail_lines=8, limit_bytes=65536, _request_timeout=REQUEST_TIMEOUT,
+                )
+                if (report := _parse_report(logs)) is not None:
+                    return report
+        except API_ERRORS:
+            return None
+        return None
 
     # 删除带 UID 前置条件，避免旧页面操作到刚替换的任务。
     # Foreground 模式等待依赖 Pod 结束，页面可以显示停止中。

@@ -185,6 +185,42 @@ if (loadPanel) {
   let loading = false;
   let needsLoad = false;
   let revision = 0;
+  const reportPanel = loadPanel.querySelector("[data-load-report]");
+  const reportNotice = loadPanel.querySelector("[data-report-unavailable]");
+  const reportDetails = reportPanel.querySelector("[data-report-details]");
+  const reportRows = reportPanel.querySelector("[data-report-pods]");
+  const number = new Intl.NumberFormat("zh-CN");
+  let lastReport = null;
+  let renderedReport = null;
+
+  function renderReport() {
+    // 任务 TTL 到期后保留已收到的快照。出现新 UID 时切换到新一轮。
+    if (job?.uid && job.uid !== lastReport?.uid) lastReport = null;
+    if (job?.report && !lastReport) lastReport = { uid: job.uid, report: job.report };
+    const report = lastReport?.report;
+    reportPanel.hidden = !report;
+    reportNotice.hidden = Boolean(report) || !["completed", "failed"].includes(job?.phase);
+    if (!report || report === renderedReport) return;
+    renderedReport = report;
+
+    for (const value of reportPanel.querySelectorAll("[data-report-field]")) {
+      value.textContent = number.format(report[value.dataset.reportField]);
+    }
+    const pods = Object.entries(report.pods)
+      .sort(([nameA, countA], [nameB, countB]) => countB - countA || nameA.localeCompare(nameB));
+    reportPanel.querySelector("[data-report-unattributed]").hidden = pods.length > 0;
+    reportDetails.hidden = pods.length === 0;
+    reportRows.replaceChildren(...pods.map(([name, count]) => {
+      const row = document.createElement("tr");
+      const pod = document.createElement("th");
+      pod.scope = "row";
+      pod.textContent = name;
+      const successes = document.createElement("td");
+      successes.textContent = number.format(count);
+      row.append(pod, successes);
+      return row;
+    }));
+  }
 
   function renderLoad() {
     const active = ["starting", "running"].includes(job?.phase);
@@ -194,6 +230,7 @@ if (loadPanel) {
       ? [labels[job.phase], job.detail].filter(Boolean).join(" ")
       : "暂时无法读取压力测试状态。";
     if (!actionPending && status.textContent !== message) status.textContent = message;
+    renderReport();
   }
 
   async function requestLoad(options) {
