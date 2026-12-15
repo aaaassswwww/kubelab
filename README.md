@@ -2,14 +2,14 @@
 
 KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。本仓库包含平台代码，以及商品、订单、库存三个商城示例服务。
 
-平台首页展示集群状态，管理后台支持部署、查看、访问和清理应用，也提供 CPU HPA 配置、应用镜像滚动更新与版本回滚、商城一键部署。页面操作见[管理后台操作说明](platform/app/ui/README.md)，程序调用见[集群 JSON 接口](platform/app/cluster/README.md)，滚动更新设计见[滚动更新与版本回滚](docs/rolling-update.md)。
+平台首页展示集群状态，管理后台支持部署、查看、访问和清理应用，也提供 CPU HPA 配置、应用镜像滚动更新与版本回滚、手动副本伸缩、滚动发布策略配置和商城一键部署。页面操作见[管理后台操作说明](platform/app/ui/README.md)，程序调用见[集群 JSON 接口](platform/app/cluster/README.md)，滚动更新设计见[滚动更新与版本回滚](docs/rolling-update.md)，手动伸缩设计见[应用手动副本伸缩](docs/manual-scaling.md)，发布策略设计见[滚动发布策略配置](docs/rollout-strategy.md)。
 
 ## 目录
 
 | 路径 | 主要负责人 | 用途 |
 | --- | --- | --- |
 | `platform/app/ui/`、`platform/app/templates/` | 组员 1 | 平台页面、表单和页面交互 |
-| `platform/app/cluster/` | 组员 2 | 集群连接、Deployment、Service、Pod 和节点的基础操作、删除及滚动更新 |
+| `platform/app/cluster/` | 组员 2 | 集群连接、Deployment、Service、Pod 和节点的基础操作、删除、滚动更新、手动副本伸缩及发布策略配置 |
 | `platform/app/automation/` | 组员 3 | HPA、一键部署商城、失败重试和应用访问入口 |
 | `examples/store/product/`、`examples/store/inventory/` | 组员 4 | 商品与库存服务及镜像 |
 | `examples/store/order/` | 组员 5 | 订单服务、跨服务调用和简易下单页面 |

@@ -11,7 +11,8 @@ from fastapi.templating import Jinja2Templates
 from app.automation.hpa import HpaController
 from app.cluster.operations import AppSpec, ClusterOperations
 from app.cluster.resources import API_ERRORS, LOCAL_ACCESS, ClusterError, api_error, connect
-from app.cluster.rollout import RolloutController
+from app.cluster.rollout import RolloutController, RolloutPolicy
+from app.cluster.scaling import ScaleController
 
 
 # HTML 路由的默认响应类型使表单错误仍保留正常页面结构。
@@ -116,20 +117,37 @@ def _detail_context(resources, name: str) -> dict:
         hpa_error = str(error)
     except API_ERRORS as error:
         hpa_error = str(api_error("读取 HPA", error))
-    rollout = rollout_error = None
+    scale = scale_error = None
     try:
-        rollout = RolloutController(resources).status(deployment)
+        scale = ScaleController(resources).status(deployment)
+    except ClusterError as error:
+        scale_error = str(error)
+    except API_ERRORS as error:
+        scale_error = str(api_error("读取副本伸缩状态", error))
+    rollout = rollout_error = None
+    policy = policy_error = None
+    controller = RolloutController(resources)
+    try:
+        rollout = controller.status(deployment)
     except ClusterError as error:
         rollout_error = str(error)
     except API_ERRORS as error:
         rollout_error = str(api_error("读取滚动更新状态", error))
+    try:
+        policy = controller.policy(deployment)
+    except ClusterError as error:
+        policy_error = str(error)
+    except API_ERRORS as error:
+        policy_error = str(api_error("读取发布策略", error))
     # 页面先根据访问注解判断是否有资格显示入口。
     # 相同入口还受到 Pod 就绪状态与转发服务检查约束。
     service = application["service"]
     can_open = bool(service and (service["access"] is None or service["access"] == LOCAL_ACCESS))
     return {
         "application": application, "can_open": can_open, "hpa": hpa, "hpa_error": hpa_error,
+        "scale": scale, "scale_error": scale_error,
         "rollout": rollout, "rollout_error": rollout_error,
+        "policy": policy, "policy_error": policy_error,
     }
 
 
@@ -137,7 +155,8 @@ def _detail_context(resources, name: str) -> dict:
 # 业务错误保留状态码，并保留用户刚提交的镜像文本便于修改。
 # 重新读取集群失败时仍渲染错误页，不让错误处理本身再次抛出异常。
 def _render_detail(request: Request, name: str, *, error: ClusterError | None = None,
-                   image_field: str | None = None, notice: str | None = None):
+                   image_field: str | None = None, replicas_field: str | None = None,
+                   policy_fields: dict[str, str] | None = None, notice: str | None = None):
     context = {}
     try:
         with connect() as resources:
@@ -148,15 +167,26 @@ def _render_detail(request: Request, name: str, *, error: ClusterError | None = 
         error = error or api_error("读取应用详情", load_error)
     if image_field is None and context.get("application"):
         image_field = context["application"].get("image") or ""
+    if replicas_field is None and context.get("scale"):
+        replicas_field = str(context["scale"].desired_replicas)
+    if policy_fields is None and context.get("policy"):
+        policy = context["policy"]
+        policy_fields = {
+            "max_surge": str(policy.max_surge),
+            "max_unavailable": str(policy.max_unavailable),
+            "min_ready_seconds": str(policy.min_ready_seconds),
+            "progress_deadline_seconds": str(policy.progress_deadline_seconds),
+        }
     return page(request, "detail.html", "apps", error, name=name, image_field=image_field,
-                notice=notice, **context)
+                replicas_field=replicas_field, policy_fields=policy_fields, notice=notice, **context)
 
 
 @router.get("/apps/{name}")
 # 详情主要展示应用与 Pod，HPA 和滚动状态查询允许单独失败。
 # 重定向后的查询参数转换成页面提示，刷新页面不会重复提交写操作。
 def ui_app_detail(request: Request, name: str, created: str = "", updated: str = "",
-                  restarted: str = "", rolled_back: str = ""):
+                  restarted: str = "", rolled_back: str = "", scaled: str = "",
+                  policy_saved: str = ""):
     notice = None
     if created == "1":
         notice = "Deployment 和 Service 已创建。可刷新此页查看 Pod 是否就绪。"
@@ -166,6 +196,10 @@ def ui_app_detail(request: Request, name: str, created: str = "", updated: str =
         notice = "已触发滚动重启，Kubernetes 正在逐步替换 Pod。"
     elif rolled_back.isdigit():
         notice = f"已发起回滚到修订版本 {rolled_back}，Kubernetes 正在滚动更新 Pod。"
+    elif scaled.isdigit():
+        notice = f"已提交副本数调整为 {scaled}，Kubernetes 正在调整 Pod。"
+    elif policy_saved == "1":
+        notice = "发布策略已保存，新的参数将用于后续滚动更新。"
     return _render_detail(request, name, notice=notice)
 
 
@@ -214,6 +248,54 @@ def ui_rollback_app(request: Request, name: str, revision: str = Form("")):
     except API_ERRORS as error:
         return _render_detail(request, name, error=api_error("回滚应用", error))
     url = request.url_for("ui_app_detail", name=name).include_query_params(rolled_back=number)
+    return RedirectResponse(url, status_code=303)
+
+
+@router.post("/apps/{name}/scale")
+# 副本数来自表单文本，先解析为整数再交给控制器校验范围与 HPA 冲突。
+# 失败时保留用户输入，成功跳转后刷新页面读取新的 Deployment 状态。
+def ui_scale_app(request: Request, name: str, replicas: str = Form("")):
+    try:
+        count = int(replicas)
+    except ValueError:
+        error = ClusterError("副本数须为正整数。", 422)
+        return _render_detail(request, name, error=error, replicas_field=replicas)
+    try:
+        with connect() as resources:
+            ScaleController(resources).scale(resources.deployment(name), count)
+    except ClusterError as error:
+        return _render_detail(request, name, error=error, replicas_field=replicas)
+    except API_ERRORS as error:
+        return _render_detail(request, name, error=api_error("调整副本数", error), replicas_field=replicas)
+    url = request.url_for("ui_app_detail", name=name).include_query_params(scaled=count)
+    return RedirectResponse(url, status_code=303)
+
+
+@router.post("/apps/{name}/strategy")
+# 秒数字段先解析为整数，其余字段保留原始文本供 RolloutPolicy 统一校验。
+# 校验失败回显已填写内容，成功后重定向并显示保存提示。
+def ui_update_strategy(request: Request, name: str, max_surge: str = Form(""),
+                       max_unavailable: str = Form(""), min_ready_seconds: str = Form(""),
+                       progress_deadline_seconds: str = Form("")):
+    fields = {
+        "max_surge": max_surge, "max_unavailable": max_unavailable,
+        "min_ready_seconds": min_ready_seconds,
+        "progress_deadline_seconds": progress_deadline_seconds,
+    }
+    try:
+        min_ready, deadline = int(min_ready_seconds), int(progress_deadline_seconds)
+    except ValueError:
+        error = ClusterError("minReadySeconds 和 progressDeadlineSeconds 须填写为整数。", 422)
+        return _render_detail(request, name, error=error, policy_fields=fields)
+    try:
+        policy = RolloutPolicy(max_surge, max_unavailable, min_ready, deadline)
+        with connect() as resources:
+            RolloutController(resources).configure_policy(resources.deployment(name), policy)
+    except ClusterError as error:
+        return _render_detail(request, name, error=error, policy_fields=fields)
+    except API_ERRORS as error:
+        return _render_detail(request, name, error=api_error("保存发布策略", error), policy_fields=fields)
+    url = request.url_for("ui_app_detail", name=name).include_query_params(policy_saved=1)
     return RedirectResponse(url, status_code=303)
 
 

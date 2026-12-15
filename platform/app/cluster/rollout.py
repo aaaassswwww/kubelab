@@ -6,6 +6,7 @@
 from copy import deepcopy
 from dataclasses import dataclass
 from datetime import datetime, timezone
+import re
 
 from kubernetes import client
 
@@ -23,6 +24,12 @@ from app.cluster.resources import (
 REVISION_ANNOTATION = "deployment.kubernetes.io/revision"
 CHANGE_CAUSE = "kubernetes.io/change-cause"
 RESTARTED_AT = "kubelab.io/restartedAt"
+MAX_POLICY_VALUE = 2_147_483_647
+DEFAULT_POLICY_SURGE = "25%"
+DEFAULT_POLICY_UNAVAILABLE = "25%"
+DEFAULT_MIN_READY_SECONDS = 0
+DEFAULT_PROGRESS_DEADLINE_SECONDS = 600
+ROLLOUT_VALUE_PATTERN = re.compile(r"([0-9]+)(%)?\Z")
 
 
 @dataclass(frozen=True)
@@ -53,6 +60,63 @@ class RolloutStatus:
     current_revision: int | None
     revisions: tuple[Revision, ...] = ()
     hint: str | None = None
+
+
+# 发布策略的副本约束可写成非负整数或 0–100% 百分比。
+# 表单和 Kubernetes API 都可能给出整数或字符串，统一归一化后再比较和提交。
+# 纯数字字符串按整数处理，百分比字符串去掉前导零，避免等价配置被误判为变化。
+# 布尔值不能当作整数，整数与百分比都限制在 Kubernetes 字段可接受的范围。
+def _normalize_rollout_value(value, label: str) -> int | str:
+    message = f"{label} 须为非负整数，或 0–100% 的百分比。"
+    if type(value) is int:
+        if not 0 <= value <= MAX_POLICY_VALUE:
+            raise ClusterError(message, 422)
+        return value
+    if isinstance(value, str):
+        match = ROLLOUT_VALUE_PATTERN.fullmatch(value.strip())
+        if match:
+            number = int(match[1])
+            if match[2]:
+                if number <= 100:
+                    return f"{number}%"
+            elif number <= MAX_POLICY_VALUE:
+                return number
+    raise ClusterError(message, 422)
+
+
+def _is_zero_constraint(value: int | str) -> bool:
+    return value == 0 or value == "0%"
+
+
+@dataclass(frozen=True)
+# 策略参数读取时缺失字段使用 Kubernetes 默认值。
+# strategy_type 只用于展示当前策略；配置接口仅接受 RollingUpdate。
+# 参数在构造时归一化并校验，HTML 表单和直接调用共享同一规则。
+# maxSurge 与 maxUnavailable 不能同时为 0，进度超时必须大于最小就绪时间。
+class RolloutPolicy:
+    max_surge: int | str = DEFAULT_POLICY_SURGE
+    max_unavailable: int | str = DEFAULT_POLICY_UNAVAILABLE
+    min_ready_seconds: int = DEFAULT_MIN_READY_SECONDS
+    progress_deadline_seconds: int = DEFAULT_PROGRESS_DEADLINE_SECONDS
+    strategy_type: str = "RollingUpdate"
+
+    def __post_init__(self):
+        surge = _normalize_rollout_value(self.max_surge, "maxSurge")
+        unavailable = _normalize_rollout_value(self.max_unavailable, "maxUnavailable")
+        object.__setattr__(self, "max_surge", surge)
+        object.__setattr__(self, "max_unavailable", unavailable)
+        for label, value, minimum in (
+            ("minReadySeconds", self.min_ready_seconds, 0),
+            ("progressDeadlineSeconds", self.progress_deadline_seconds, 1),
+        ):
+            if type(value) is not int or not minimum <= value <= MAX_POLICY_VALUE:
+                raise ClusterError(f"{label} 须为不小于 {minimum} 的整数，且不能超过 2147483647。", 422)
+        if self.progress_deadline_seconds <= self.min_ready_seconds:
+            raise ClusterError("progressDeadlineSeconds 必须大于 minReadySeconds。", 422)
+        if _is_zero_constraint(surge) and _is_zero_constraint(unavailable):
+            raise ClusterError("maxSurge 和 maxUnavailable 不能同时为 0。", 422)
+        if not isinstance(self.strategy_type, str) or not self.strategy_type:
+            raise ClusterError("发布策略类型须为非空字符串。", 422)
 
 
 # 镜像格式校验与普通应用部署保持一致。
@@ -220,6 +284,69 @@ class RolloutController:
             current_revision=current_revision,
             revisions=tuple(revisions),
             hint=hint,
+        )
+
+    # 读取当前发布策略，缺失字段回落到 Kubernetes 默认值。
+    # 非 RollingUpdate 策略也返回类型供页面提示，但配置入口只开放 RollingUpdate。
+    def policy(self, deployment) -> RolloutPolicy:
+        require_managed(deployment, "Deployment")
+        spec = deployment.spec
+        strategy = getattr(spec, "strategy", None) if spec else None
+        strategy_type = (getattr(strategy, "type", None) if strategy else None) or "RollingUpdate"
+        rolling = getattr(strategy, "rolling_update", None) if strategy else None
+        max_surge = getattr(rolling, "max_surge", None) if rolling else None
+        max_unavailable = getattr(rolling, "max_unavailable", None) if rolling else None
+        min_ready_seconds = getattr(spec, "min_ready_seconds", None) if spec else None
+        progress_deadline_seconds = getattr(spec, "progress_deadline_seconds", None) if spec else None
+        return RolloutPolicy(
+            max_surge=DEFAULT_POLICY_SURGE if max_surge is None else max_surge,
+            max_unavailable=DEFAULT_POLICY_UNAVAILABLE if max_unavailable is None else max_unavailable,
+            min_ready_seconds=DEFAULT_MIN_READY_SECONDS if min_ready_seconds is None else min_ready_seconds,
+            progress_deadline_seconds=(
+                DEFAULT_PROGRESS_DEADLINE_SECONDS if progress_deadline_seconds is None
+                else progress_deadline_seconds
+            ),
+            strategy_type=strategy_type,
+        )
+
+    # 只补丁策略类型、滚动参数和两个时间字段，保留 Pod 模板、副本与资源规格。
+    # 现有策略不是 RollingUpdate 时拒绝修改，避免把 Recreate 隐式切回滚动更新。
+    # 归一化后与当前配置一致返回 422，不提交无意义补丁。
+    def configure_policy(self, deployment, policy: RolloutPolicy) -> None:
+        require_managed(deployment, "Deployment")
+        if not isinstance(policy, RolloutPolicy):
+            raise ClusterError("发布策略参数无效。", 422)
+        if policy.strategy_type != "RollingUpdate":
+            raise ClusterError("仅支持配置 RollingUpdate 策略。", 409)
+        current = self.policy(deployment)
+        if current.strategy_type != "RollingUpdate":
+            raise ClusterError(
+                f"当前部署策略为 {current.strategy_type}，仅支持配置 RollingUpdate 策略。", 409,
+            )
+        if (
+            policy.max_surge == current.max_surge
+            and policy.max_unavailable == current.max_unavailable
+            and policy.min_ready_seconds == current.min_ready_seconds
+            and policy.progress_deadline_seconds == current.progress_deadline_seconds
+        ):
+            raise ClusterError("发布策略与当前配置相同。", 422)
+        patch = {
+            "metadata": {"resourceVersion": deployment.metadata.resource_version},
+            "spec": {
+                "strategy": {
+                    "type": "RollingUpdate",
+                    "rollingUpdate": {
+                        "maxSurge": policy.max_surge,
+                        "maxUnavailable": policy.max_unavailable,
+                    },
+                },
+                "minReadySeconds": policy.min_ready_seconds,
+                "progressDeadlineSeconds": policy.progress_deadline_seconds,
+            },
+        }
+        self.resources.apps.patch_namespaced_deployment(
+            deployment.metadata.name, self.resources.namespace, patch,
+            _content_type="application/strategic-merge-patch+json", _request_timeout=REQUEST_TIMEOUT,
         )
 
     # 只补丁主容器镜像和变更说明。
