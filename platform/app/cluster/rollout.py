@@ -127,7 +127,7 @@ class RolloutController:
     # 同名重建前后或其它 Deployment 的 ReplicaSet 即使带相同 revision 注解也被排除。
     # 返回可解析出修订号的列表，按版本号从新到旧排序。
     def _owned_replica_sets(self, deployment) -> list[tuple[int, object]]:
-        replica_sets = self.resources.apps.list_namespaced_replica_sets(
+        replica_sets = self.resources.apps.list_namespaced_replica_set(
             self.resources.namespace, _request_timeout=REQUEST_TIMEOUT,
         ).items or []
         owned = []

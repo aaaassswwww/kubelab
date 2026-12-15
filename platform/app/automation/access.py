@@ -85,6 +85,8 @@ class Forward:
     deployment_uid: str
     service_version: str
     service_uid: str
+    deployment_generation: int | None = None
+    deployment_replicas: int | None = None
 
 
 # 注册表的键包含 kubeconfig context、命名空间和应用名。
@@ -126,10 +128,14 @@ class PortForwarder:
             raise ClusterError("应用暂无就绪副本，请在 Pod 就绪后重试。", 409)
 
         key = (resources.context, resources.namespace, name)
+        generation = getattr(deployment.metadata, "generation", None)
+        replicas = getattr(deployment.spec, "replicas", None)
         with self._lock:
             # 锁内先丢弃已经退出的进程缓存。
             # Service 版本变化时重新转发，以应用最新端口和后端配置。
             # Deployment 或 Service 若被重建，即使名字相同也需要新的会话。
+            # 滚动更新或伸缩会替换后端 Pod，旧转发可能仍指向已退出的 Pod。
+            # generation 和期望副本数变化时重建转发，保证入口跟随新版本。
             # 新的连接在交给浏览器前写入缓存，可供下一次打开复用。
             self._forwards = {key: value for key, value in self._forwards.items() if value.process.poll() is None}
             forward = self._forwards.get(key)
@@ -139,6 +145,8 @@ class PortForwarder:
                 # 过期转发必须先停止，再启动目标已更新的进程。
                 # 连接表也会在调用 close 时整体清空。
                 or forward.service_version != service.metadata.resource_version
+                or forward.deployment_generation != generation
+                or forward.deployment_replicas != replicas
             ):
                 _stop(forward.process)
                 del self._forwards[key]
@@ -191,7 +199,10 @@ class PortForwarder:
             _stop(process)
             raise
 
-        return Forward(process, local_port, deployment.metadata.uid, service.metadata.resource_version, service.metadata.uid)
+        return Forward(
+            process, local_port, deployment.metadata.uid, service.metadata.resource_version, service.metadata.uid,
+            getattr(deployment.metadata, "generation", None), getattr(deployment.spec, "replicas", None),
+        )
 
     # 平台的 lifespan 在退出时关闭全部本机转发。
     # 清理与端口分配使用同一把锁，避免并发退出时产生悬挂进程。
