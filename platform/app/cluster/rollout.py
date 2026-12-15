@@ -1,0 +1,298 @@
+# 滚动更新把详情页的镜像修改、滚动重启和版本回滚转换为 Deployment 补丁。
+# 修订历史直接读取归属于当前 Deployment UID 的 ReplicaSet，不依赖平台数据库。
+# 更新只修改主容器镜像或 Pod 模板注解，保留资源规格、探针、环境变量与 HPA。
+# 所有补丁携带 resourceVersion，防止覆盖并行发生的配置修改。
+# 回滚复制目标版本的 Pod 模板，让 Deployment 控制器重新执行滚动发布。
+from copy import deepcopy
+from dataclasses import dataclass
+from datetime import datetime, timezone
+
+from kubernetes import client
+
+from app.cluster.resources import (
+    REQUEST_TIMEOUT,
+    ClusterError,
+    ManagedResources,
+    require_managed,
+)
+
+
+# 这两个注解是 Kubernetes 发布流程的通用约定。
+# revision 由 Deployment 控制器维护在 Deployment 和 ReplicaSet 上。
+# change-cause 由平台写入 Pod 模板，用于在修订历史中说明变更来源。
+REVISION_ANNOTATION = "deployment.kubernetes.io/revision"
+CHANGE_CAUSE = "kubernetes.io/change-cause"
+RESTARTED_AT = "kubelab.io/restartedAt"
+
+
+@dataclass(frozen=True)
+# 一个修订版本对应一个归属于当前 Deployment 的 ReplicaSet。
+# 副本数显示该 ReplicaSet 当前保留的期望与就绪数量。
+# current 标记 Deployment 当前指向的版本，用于禁用重复回滚。
+class Revision:
+    number: int
+    image: str | None
+    desired_replicas: int
+    ready_replicas: int
+    change_cause: str | None
+    created_at: str | None
+    current: bool
+
+
+@dataclass(frozen=True)
+# 状态字段直接取自 Deployment 的 spec 与 status，与 kubectl rollout status 口径一致。
+# current_revision 来自 Deployment 注解，供页面对照修订历史。
+# hint 在失败、等待或暂停时给出可读说明。
+class RolloutStatus:
+    state: str
+    desired_replicas: int
+    updated_replicas: int
+    ready_replicas: int
+    available_replicas: int
+    current_replicas: int
+    current_revision: int | None
+    revisions: tuple[Revision, ...] = ()
+    hint: str | None = None
+
+
+# 镜像格式校验与普通应用部署保持一致。
+# 空白字符会破坏镜像引用解析，前后空格也不自动修剪，避免提交意外标签。
+def validate_image(image: str) -> str:
+    if not image or image.strip() != image or any(char.isspace() for char in image):
+        raise ClusterError("请填写不含空格的镜像地址。", 422)
+    return image
+
+
+# 平台创建的应用与商城组件都把工作容器放在容器列表首项。
+# 返回名称和当前镜像，供只按容器名提交镜像补丁使用。
+def _primary_container(deployment):
+    containers = deployment.spec.template.spec.containers if (
+        deployment.spec and deployment.spec.template and deployment.spec.template.spec
+    ) else []
+    if not containers:
+        raise ClusterError("Deployment 缺少可更新的容器。", 409)
+    container = containers[0]
+    return container.name, container.image
+
+
+# 注解可能缺失或由外部工具写成非数字文本，此时不进入修订历史。
+def _revision_number(metadata) -> int | None:
+    value = (metadata.annotations or {}).get(REVISION_ANNOTATION)
+    try:
+        number = int(value)
+    except (TypeError, ValueError):
+        return None
+    return number if number > 0 else None
+
+
+# ReplicaSet 的 Pod 模板中可能有多个容器，按当前主容器名称查找镜像。
+# 找不到同名容器时退回模板首项，兼容外部改动过容器顺序的历史版本。
+def _template_image(template, container_name: str | None) -> str | None:
+    containers = template.spec.containers if template and template.spec else []
+    if not containers:
+        return None
+    for container in containers:
+        if container.name == container_name:
+            return container.image
+    return containers[0].image
+
+
+# 时间为易读文本放到状态对象中，模板无需处理时区或格式异常。
+def _timestamp(value) -> str | None:
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is not None:
+        value = value.astimezone()
+    return value.strftime("%Y-%m-%d %H:%M:%S")
+
+
+# Deployment 优先标注当前修订版本；缺失时由调用方使用历史中的最大版本号。
+def _deployment_revision(deployment) -> int | None:
+    return _revision_number(deployment.metadata)
+
+
+# 序列化 ReplicaSet 的 Pod 模板，生成可直接提交给 Kubernetes API 的字典。
+# 测试和外部调用可能传入普通字典，保持原样并复制，避免修改调用方对象。
+def _serialize_template(template) -> dict:
+    if isinstance(template, dict):
+        return deepcopy(template)
+    return client.ApiClient().sanitize_for_serialization(template)
+
+
+class RolloutController:
+    def __init__(self, resources: ManagedResources):
+        self.resources = resources
+
+    # 只枚举归属于当前 Deployment UID 的 ReplicaSet。
+    # 同名重建前后或其它 Deployment 的 ReplicaSet 即使带相同 revision 注解也被排除。
+    # 返回可解析出修订号的列表，按版本号从新到旧排序。
+    def _owned_replica_sets(self, deployment) -> list[tuple[int, object]]:
+        replica_sets = self.resources.apps.list_namespaced_replica_sets(
+            self.resources.namespace, _request_timeout=REQUEST_TIMEOUT,
+        ).items or []
+        owned = []
+        for replica_set in replica_sets:
+            owners = replica_set.metadata.owner_references or []
+            if not any(owner.kind == "Deployment" and owner.uid == deployment.metadata.uid for owner in owners):
+                continue
+            number = _revision_number(replica_set.metadata)
+            if number is not None:
+                owned.append((number, replica_set))
+        owned.sort(key=lambda item: item[0], reverse=True)
+        return owned
+
+    # 汇总 Deployment 状态并生成修订历史。
+    # 条件检查放在副本比较之前，以便更新失败、暂停和同步等待都有明确阶段。
+    # 完成判定与 kubectl rollout status 一致：已更新、当前、可用副本都达到期望。
+    def status(self, deployment) -> RolloutStatus:
+        require_managed(deployment, "Deployment")
+        owned = self._owned_replica_sets(deployment)
+        current_revision = _deployment_revision(deployment)
+        if current_revision is None and owned:
+            current_revision = owned[0][0]
+        container_name = None
+        containers = deployment.spec.template.spec.containers if (
+            deployment.spec and deployment.spec.template and deployment.spec.template.spec
+        ) else []
+        if containers:
+            container_name = containers[0].name
+
+        revisions = []
+        for number, replica_set in owned:
+            template = replica_set.spec.template if replica_set.spec else None
+            annotations = (template.metadata.annotations or {}) if (
+                template and template.metadata
+            ) else {}
+            spec = replica_set.spec
+            revisions.append(Revision(
+                number=number,
+                image=_template_image(template, container_name),
+                desired_replicas=(spec.replicas or 0) if spec else 0,
+                ready_replicas=(replica_set.status.ready_replicas or 0) if replica_set.status else 0,
+                change_cause=annotations.get(CHANGE_CAUSE),
+                created_at=_timestamp(replica_set.metadata.creation_timestamp),
+                current=number == current_revision,
+            ))
+
+        desired = deployment.spec.replicas if deployment.spec.replicas is not None else 0
+        state = deployment.status
+        updated = (state.updated_replicas or 0) if state else 0
+        ready = (state.ready_replicas or 0) if state else 0
+        available = (state.available_replicas or 0) if state else 0
+        current = (state.replicas or 0) if state else 0
+
+        conditions = {condition.type: condition for condition in state.conditions or []} if state else {}
+        progressing = conditions.get("Progressing")
+        replica_failure = conditions.get("ReplicaFailure")
+        hint = None
+        if progressing and progressing.status == "False":
+            phase = "更新失败"
+            hint = progressing.message or progressing.reason or "Deployment 报告更新进度异常。"
+        elif replica_failure and replica_failure.status == "True":
+            phase = "更新失败"
+            hint = replica_failure.message or replica_failure.reason or "Deployment 无法创建新版本 Pod。"
+        elif getattr(deployment.spec, "paused", False):
+            phase = "已暂停"
+            hint = "Deployment 当前处于暂停状态，新的滚动更新不会继续推进。"
+        elif not state or state.observed_generation is None or (
+            state.observed_generation is not None and deployment.metadata.generation is not None
+            and state.observed_generation < deployment.metadata.generation
+        ):
+            phase = "等待控制器同步"
+            hint = "等待 Deployment 控制器观察到最新配置。"
+        elif updated == desired and current == updated and available == updated:
+            phase = "已稳定"
+        elif updated < desired or current > updated:
+            phase = "滚动更新中"
+            hint = ("正在创建或替换 Pod，逐步达到期望副本数。" if updated < desired
+                    else "新版本 Pod 已创建，正在等待旧版本 Pod 退出。")
+        else:
+            phase = "等待 Pod 就绪"
+            hint = "正在等待新版本 Pod 就绪并变为可用。"
+
+        return RolloutStatus(
+            state=phase,
+            desired_replicas=desired,
+            updated_replicas=updated,
+            ready_replicas=ready,
+            available_replicas=available,
+            current_replicas=current,
+            current_revision=current_revision,
+            revisions=tuple(revisions),
+            hint=hint,
+        )
+
+    # 只补丁主容器镜像和变更说明。
+    # 资源请求与限制、环境变量、端口和探针由战略合并补丁按容器名保留。
+    # 提交新镜像前拒绝非法值与原值相同的情况，避免无意义的滚动更新。
+    def update_image(self, deployment, image: str) -> None:
+        require_managed(deployment, "Deployment")
+        validate_image(image)
+        container_name, current_image = _primary_container(deployment)
+        if image == current_image:
+            raise ClusterError("新镜像与当前镜像相同。", 422)
+        patch = {
+            "metadata": {"resourceVersion": deployment.metadata.resource_version},
+            "spec": {"template": {
+                "metadata": {"annotations": {CHANGE_CAUSE: f"更新镜像为 {image}"}},
+                "spec": {"containers": [{"name": container_name, "image": image}]},
+            }},
+        }
+        self.resources.apps.patch_namespaced_deployment(
+            deployment.metadata.name, self.resources.namespace, patch,
+            _content_type="application/strategic-merge-patch+json", _request_timeout=REQUEST_TIMEOUT,
+        )
+
+    # 只更新 Pod 模板注解即可让 Deployment 生成新的 ReplicaSet 并滚动替换 Pod。
+    # 时间戳精确到微秒，避免同一秒内连续重启被 Kubernetes 视为无变化。
+    # 返回时间戳便于页面或调用方记录本次触发时刻。
+    def restart(self, deployment) -> str:
+        require_managed(deployment, "Deployment")
+        stamp = datetime.now(timezone.utc).isoformat(timespec="microseconds")
+        patch = {
+            "metadata": {"resourceVersion": deployment.metadata.resource_version},
+            "spec": {"template": {"metadata": {"annotations": {
+                RESTARTED_AT: stamp,
+                CHANGE_CAUSE: "滚动重启",
+            }}}},
+        }
+        self.resources.apps.patch_namespaced_deployment(
+            deployment.metadata.name, self.resources.namespace, patch,
+            _content_type="application/strategic-merge-patch+json", _request_timeout=REQUEST_TIMEOUT,
+        )
+        return stamp
+
+    # 回滚目标必须属于当前 Deployment 且不是当前版本。
+    # 复制目标 ReplicaSet 的 Pod 模板，并在其注解中记录回滚来源。
+    # 其它 Deployment 字段（副本数、策略等）不在补丁内，HPA 与 Service 保持不变。
+    def rollback(self, deployment, revision: int) -> None:
+        require_managed(deployment, "Deployment")
+        if type(revision) is not int or revision < 1:
+            raise ClusterError("修订版本须为正整数。", 422)
+        owned = self._owned_replica_sets(deployment)
+        target = next((replica_set for number, replica_set in owned if number == revision), None)
+        if target is None:
+            raise ClusterError(f"未找到修订版本 {revision}，可能已被修订历史清理。", 404)
+        current_revision = _deployment_revision(deployment)
+        if current_revision is None and owned:
+            current_revision = owned[0][0]
+        if revision == current_revision:
+            raise ClusterError(f"修订版本 {revision} 已是当前版本，无需回滚。", 409)
+        template = target.spec.template if target.spec else None
+        containers = template.spec.containers if template and template.spec else []
+        if not containers:
+            raise ClusterError("该修订版本缺少可恢复的 Pod 模板。", 409)
+        body = _serialize_template(template)
+        metadata = body.get("metadata") or {}
+        annotations = dict(metadata.get("annotations") or {})
+        annotations[CHANGE_CAUSE] = f"回滚到修订版本 {revision}"
+        metadata["annotations"] = annotations
+        body["metadata"] = metadata
+        patch = {
+            "metadata": {"resourceVersion": deployment.metadata.resource_version},
+            "spec": {"template": body},
+        }
+        self.resources.apps.patch_namespaced_deployment(
+            deployment.metadata.name, self.resources.namespace, patch,
+            _content_type="application/strategic-merge-patch+json", _request_timeout=REQUEST_TIMEOUT,
+        )

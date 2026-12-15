@@ -11,6 +11,7 @@ from fastapi.templating import Jinja2Templates
 from app.automation.hpa import HpaController
 from app.cluster.operations import AppSpec, ClusterOperations
 from app.cluster.resources import API_ERRORS, LOCAL_ACCESS, ClusterError, api_error, connect
+from app.cluster.rollout import RolloutController
 
 
 # HTML 路由的默认响应类型使表单错误仍保留正常页面结构。
@@ -102,33 +103,118 @@ def ui_deploy(request: Request, name: str = Form(""), image: str = Form(""),
     return RedirectResponse(url, status_code=303)
 
 
-@router.get("/apps/{name}")
-# 详情主要展示应用与 Pod，HPA 查询允许单独失败。
-# 保留 HPA 错误状态可避免指标问题掩盖集群运行信息。
-# 普通访问使用 Service 注解判断，真正转发时后端会重检归属。
-def ui_app_detail(request: Request, name: str, created: str = ""):
+# 详情上下文把可单独失败的 HPA 和滚动状态分开读取。
+# 任一附加模块读取失败只影响对应面板。
+# 应用主状态仍可供用户判断 Deployment、Service 和 Pod。
+def _detail_context(resources, name: str) -> dict:
+    deployment = resources.deployment(name)
+    application = ClusterOperations(resources).app(name)
     hpa = hpa_error = None
     try:
-        with connect() as resources:
-            application = ClusterOperations(resources).app(name)
-            # HPA 加载错误只影响详情页的伸缩面板。
-            # 应用主状态仍可供用户判断 Deployment、Service 和 Pod。
-            try:
-                hpa = HpaController(resources).status(resources.deployment(name))
-            except ClusterError as error:
-                hpa_error = str(error)
-            except API_ERRORS as error:
-                hpa_error = str(api_error("读取 HPA", error))
+        hpa = HpaController(resources).status(deployment)
     except ClusterError as error:
-        return page(request, "detail.html", "apps", error, name=name)
+        hpa_error = str(error)
     except API_ERRORS as error:
-        return page(request, "detail.html", "apps", api_error("读取应用详情", error), name=name)
+        hpa_error = str(api_error("读取 HPA", error))
+    rollout = rollout_error = None
+    try:
+        rollout = RolloutController(resources).status(deployment)
+    except ClusterError as error:
+        rollout_error = str(error)
+    except API_ERRORS as error:
+        rollout_error = str(api_error("读取滚动更新状态", error))
     # 页面先根据访问注解判断是否有资格显示入口。
     # 相同入口还受到 Pod 就绪状态与转发服务检查约束。
     service = application["service"]
     can_open = bool(service and (service["access"] is None or service["access"] == LOCAL_ACCESS))
-    return page(request, "detail.html", "apps", name=name, application=application, can_open=can_open,
-                created=created == "1", hpa=hpa, hpa_error=hpa_error)
+    return {
+        "application": application, "can_open": can_open, "hpa": hpa, "hpa_error": hpa_error,
+        "rollout": rollout, "rollout_error": rollout_error,
+    }
+
+
+# 正常详情页与滚动操作失败回显共用同一套读取和渲染流程。
+# 业务错误保留状态码，并保留用户刚提交的镜像文本便于修改。
+# 重新读取集群失败时仍渲染错误页，不让错误处理本身再次抛出异常。
+def _render_detail(request: Request, name: str, *, error: ClusterError | None = None,
+                   image_field: str | None = None, notice: str | None = None):
+    context = {}
+    try:
+        with connect() as resources:
+            context = _detail_context(resources, name)
+    except ClusterError as load_error:
+        error = error or load_error
+    except API_ERRORS as load_error:
+        error = error or api_error("读取应用详情", load_error)
+    if image_field is None and context.get("application"):
+        image_field = context["application"].get("image") or ""
+    return page(request, "detail.html", "apps", error, name=name, image_field=image_field,
+                notice=notice, **context)
+
+
+@router.get("/apps/{name}")
+# 详情主要展示应用与 Pod，HPA 和滚动状态查询允许单独失败。
+# 重定向后的查询参数转换成页面提示，刷新页面不会重复提交写操作。
+def ui_app_detail(request: Request, name: str, created: str = "", updated: str = "",
+                  restarted: str = "", rolled_back: str = ""):
+    notice = None
+    if created == "1":
+        notice = "Deployment 和 Service 已创建。可刷新此页查看 Pod 是否就绪。"
+    elif updated == "1":
+        notice = "镜像已更新，Kubernetes 正在滚动更新 Pod。可刷新或等待状态更新。"
+    elif restarted == "1":
+        notice = "已触发滚动重启，Kubernetes 正在逐步替换 Pod。"
+    elif rolled_back.isdigit():
+        notice = f"已发起回滚到修订版本 {rolled_back}，Kubernetes 正在滚动更新 Pod。"
+    return _render_detail(request, name, notice=notice)
+
+
+@router.post("/apps/{name}/image")
+# 滚动更新只提交主容器镜像，校验失败时保留输入内容回到详情表单。
+# 成功后 303 重定向，刷新浏览器不会重复提交补丁。
+def ui_update_image(request: Request, name: str, image: str = Form("")):
+    try:
+        with connect() as resources:
+            RolloutController(resources).update_image(resources.deployment(name), image)
+    except ClusterError as error:
+        return _render_detail(request, name, error=error, image_field=image)
+    except API_ERRORS as error:
+        return _render_detail(request, name, error=api_error("更新镜像", error), image_field=image)
+    url = request.url_for("ui_app_detail", name=name).include_query_params(updated=1)
+    return RedirectResponse(url, status_code=303)
+
+
+@router.post("/apps/{name}/restart")
+# 滚动重启不改变镜像与副本配置，仅通过 Pod 模板注解触发替换。
+def ui_restart_app(request: Request, name: str):
+    try:
+        with connect() as resources:
+            RolloutController(resources).restart(resources.deployment(name))
+    except ClusterError as error:
+        return _render_detail(request, name, error=error)
+    except API_ERRORS as error:
+        return _render_detail(request, name, error=api_error("滚动重启", error))
+    url = request.url_for("ui_app_detail", name=name).include_query_params(restarted=1)
+    return RedirectResponse(url, status_code=303)
+
+
+@router.post("/apps/{name}/rollback")
+# 修订版本来自隐藏表单字段，先解析整数再交给控制器核对归属与当前版本。
+def ui_rollback_app(request: Request, name: str, revision: str = Form("")):
+    try:
+        number = int(revision)
+    except ValueError:
+        error = ClusterError("修订版本须为整数。", 422)
+        return _render_detail(request, name, error=error)
+    try:
+        with connect() as resources:
+            RolloutController(resources).rollback(resources.deployment(name), number)
+    except ClusterError as error:
+        return _render_detail(request, name, error=error)
+    except API_ERRORS as error:
+        return _render_detail(request, name, error=api_error("回滚应用", error))
+    url = request.url_for("ui_app_detail", name=name).include_query_params(rolled_back=number)
+    return RedirectResponse(url, status_code=303)
 
 
 # 删除流程分为预览和实际执行。

@@ -25,3 +25,7 @@
 普通应用默认标记为本机可访问。平台创建 `ClusterIP` Service，组员 3 的访问模块负责按标记建立本机访问入口。创建成功表示 Kubernetes 已接受资源，Pod 达到 Ready 需要继续查看状态。
 
 批量删除返回每个应用的结果。若某个 Service 或 HPA 删除失败，该应用的 Deployment 会保留，便于重试。删除前核对资源标签及指向该 Deployment 的归属关系；不会删除无归属标识的同名资源。商城一键部署继续复用 `resources.py` 中的基础接口。
+
+## 滚动更新与修订历史
+
+`rollout.py` 提供 `RolloutController`，负责应用详情页的滚动更新、滚动重启和版本回滚。它只修改平台管理的 Deployment：更新镜像使用战略合并补丁只替换主容器镜像；修订历史按 `deployment.kubernetes.io/revision` 读取归属于当前 Deployment UID 的 ReplicaSet；回滚复制目标版本的 Pod 模板。所有补丁携带 `resourceVersion`，并保留 Service、HPA、副本数、资源规格与环境变量。设计细节见 [滚动更新设计](../../../docs/rolling-update.md)。
