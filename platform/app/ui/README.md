@@ -50,6 +50,15 @@
 
 设计说明见 [滚动更新与回滚设计](../../../docs/rolling-update.md)。
 
+## 手动调整副本数与配置发布策略
+
+1. 在未启用 HPA 的应用详情页「手动调整副本数」填写目标副本数并提交，平台只修改 Deployment 期望副本数，镜像、Service 和资源规格保持不变。
+2. 应用已由 HPA 管理时，该面板会显示 HPA 名称和提示，不提供提交表单；如需手动伸缩，请先移除对应 HPA。
+3. 在「滚动发布策略」面板查看当前策略类型和参数，在「配置发布策略」表单修改 `maxSurge`、`maxUnavailable`、`minReadySeconds`、`progressDeadlineSeconds` 并保存。
+4. `maxSurge` 和 `maxUnavailable` 支持非负整数或 0–100% 百分比，且不能同时为 0；`progressDeadlineSeconds` 必须大于 `minReadySeconds`。非 RollingUpdate 策略只展示，不支持在此编辑。
+
+设计说明见 [手动副本伸缩设计](../../../docs/manual-scaling.md) 和 [滚动发布策略设计](../../../docs/rollout-strategy.md)。
+
 ## 删除演示资源
 
 在「应用管理」点击单行「删除」，或勾选多行后点「删除所选」。使用「清理全部」时，确认页列出平台管理的全部待删应用。提交前检查名称和数量。提交后在结果页查看各应用的处理结果，资源彻底退出可能需要片刻。

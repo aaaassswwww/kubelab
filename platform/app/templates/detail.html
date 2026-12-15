@@ -122,6 +122,23 @@
         {% endif %}
       {% endif %}
     </section>
+    <section class="panel section-gap" aria-label="发布策略">
+      <h2>滚动发布策略</h2>
+      {% if policy_error %}
+        <p class="alert alert-warning mb-0" role="status">{{ policy_error }}</p>
+      {% elif policy %}
+        <dl class="metrics">
+          <div><dt>策略类型</dt><dd>{{ policy.strategy_type }}</dd></div>
+          <div><dt>maxSurge</dt><dd>{{ policy.max_surge }}</dd></div>
+          <div><dt>maxUnavailable</dt><dd>{{ policy.max_unavailable }}</dd></div>
+          <div><dt>minReadySeconds</dt><dd>{{ policy.min_ready_seconds }} 秒</dd></div>
+          <div><dt>progressDeadlineSeconds</dt><dd>{{ policy.progress_deadline_seconds }} 秒</dd></div>
+        </dl>
+        {% if policy.strategy_type != 'RollingUpdate' %}
+          <p class="muted mt-2 mb-0">当前使用 {{ policy.strategy_type }} 策略，暂不支持在此修改。</p>
+        {% endif %}
+      {% endif %}
+    </section>
   {% endif %}
   </div>
   {% if application %}
@@ -138,6 +155,53 @@
         <button class="btn btn-outline-secondary" type="submit">滚动重启</button>
         <span class="muted small">只替换 Pod 实例，不修改当前镜像。</span>
       </form>
+    </section>
+    <section class="panel section-gap" aria-label="手动调整副本数">
+      <h2>手动调整副本数</h2>
+      {% if scale_error %}
+        <p class="alert alert-warning mb-0" role="status">{{ scale_error }}</p>
+      {% elif scale %}
+        {% if scale.hpa_name %}
+          <p class="muted mb-0">应用由 HPA <code>{{ scale.hpa_name }}</code> 管理副本数，暂不能手动伸缩。如需手动调整，请先移除对应的 HPA。</p>
+        {% else %}
+          <dl class="metrics">
+            <div><dt>期望副本</dt><dd>{{ scale.desired_replicas }}</dd></div>
+            <div><dt>就绪副本</dt><dd>{{ scale.ready_replicas }}</dd></div>
+          </dl>
+          <form class="fields mt-3" method="post" action="{{ url_for('ui_scale_app', name=name) }}" data-pending="正在调整…">
+            <label>目标副本数
+              <input class="form-control" type="number" min="1" step="1" name="replicas" value="{{ replicas_field if replicas_field is not none else scale.desired_replicas }}" required>
+            </label>
+            <button class="btn btn-primary" type="submit">调整副本数</button>
+          </form>
+          <p class="muted mt-2 mb-0">只修改 Deployment 期望副本数，不改变镜像、Service 和资源规格。</p>
+        {% endif %}
+      {% endif %}
+    </section>
+    <section class="panel section-gap" aria-label="配置发布策略">
+      <h2>配置发布策略</h2>
+      {% if policy and policy.strategy_type == 'RollingUpdate' %}
+        <form class="fields" method="post" action="{{ url_for('ui_update_strategy', name=name) }}" data-pending="正在保存…">
+          <label>maxSurge
+            <input class="form-control" name="max_surge" value="{{ policy_fields.max_surge if policy_fields else policy.max_surge }}" placeholder="25%" required>
+          </label>
+          <label>maxUnavailable
+            <input class="form-control" name="max_unavailable" value="{{ policy_fields.max_unavailable if policy_fields else policy.max_unavailable }}" placeholder="25%" required>
+          </label>
+          <label>minReadySeconds
+            <input class="form-control" type="number" min="0" step="1" name="min_ready_seconds" value="{{ policy_fields.min_ready_seconds if policy_fields else policy.min_ready_seconds }}" required>
+          </label>
+          <label>progressDeadlineSeconds
+            <input class="form-control" type="number" min="1" step="1" name="progress_deadline_seconds" value="{{ policy_fields.progress_deadline_seconds if policy_fields else policy.progress_deadline_seconds }}" required>
+          </label>
+          <button class="btn btn-primary" type="submit">保存发布策略</button>
+        </form>
+        <p class="muted mt-2 mb-0">maxSurge 和 maxUnavailable 支持非负整数或 0–100% 百分比，且不能同时为 0；progressDeadlineSeconds 必须大于 minReadySeconds。修改保留镜像、副本数、资源规格和 HPA。</p>
+      {% elif policy_error %}
+        <p class="alert alert-warning mb-0" role="status">{{ policy_error }}</p>
+      {% elif policy %}
+        <p class="muted mb-0">当前策略为 {{ policy.strategy_type }}，仅 RollingUpdate 策略支持在此编辑。</p>
+      {% endif %}
     </section>
   {% endif %}
   <div id="application-runtime" data-refresh-region>

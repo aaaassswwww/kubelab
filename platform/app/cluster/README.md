@@ -29,3 +29,9 @@
 ## 滚动更新与修订历史
 
 `rollout.py` 提供 `RolloutController`，负责应用详情页的滚动更新、滚动重启和版本回滚。它只修改平台管理的 Deployment：更新镜像使用战略合并补丁只替换主容器镜像；修订历史按 `deployment.kubernetes.io/revision` 读取归属于当前 Deployment UID 的 ReplicaSet；回滚复制目标版本的 Pod 模板。所有补丁携带 `resourceVersion`，并保留 Service、HPA、副本数、资源规格与环境变量。设计细节见 [滚动更新设计](../../../docs/rolling-update.md)。
+
+`rollout.py` 同时提供 `RolloutPolicy` 与 `RolloutController.policy()` / `configure_policy()`，用于查看和配置 RollingUpdate 策略的 `maxSurge`、`maxUnavailable`、`minReadySeconds`、`progressDeadlineSeconds`。参数支持非负整数或 0–100% 百分比并校验组合约束，只补丁策略字段和资源版本，不修改 Pod 模板、副本数或 Service/HPA。非 RollingUpdate 策略只读。设计细节见 [滚动发布策略设计](../../../docs/rollout-strategy.md)。
+
+## 手动副本伸缩
+
+`scaling.py` 提供 `ScaleController`，负责应用详情页的手动副本数调整。`status()` 汇总 Deployment 副本状态并检测任意指向该应用的 HPA；`scale()` 只补丁 `spec.replicas` 与 `metadata.resourceVersion`，不修改镜像、资源规格、Service 和发布策略。检测到 HPA 或副本数非法、与当前相同时拒绝写入。设计细节见 [手动副本伸缩设计](../../../docs/manual-scaling.md)。
