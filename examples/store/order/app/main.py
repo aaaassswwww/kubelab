@@ -1,3 +1,6 @@
+# 订单服务把商品目录和库存查询组合为可演示的下单流程。
+# 订单的 HTML 表单与 JSON 接口共用业务校验。
+# 集群内名称由部署模块注入；独立运行时使用本机端口。
 import os
 from pathlib import Path
 from typing import Any
@@ -9,6 +12,9 @@ from fastapi.templating import Jinja2Templates
 
 app = FastAPI(title="KubeLab Order Service")
 
+# 订单模板通过当前模块路径定位。
+# 本机三个服务可用不同端口，集群则由环境变量注入 DNS 名称。
+# 金额来自商品服务，同一商品可在多个订单请求中重复查询。
 BASE_DIR = Path(__file__).resolve().parent
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
@@ -17,10 +23,14 @@ INVENTORY_SERVICE_URL = os.getenv("INVENTORY_SERVICE_URL", "http://127.0.0.1:800
 REQUEST_TIMEOUT = float(os.getenv("STORE_REQUEST_TIMEOUT", "3"))
 
 
+# 调用者使用相对 API 路径，基础 URL 由环境决定。
+# 这里只规范化路径拼接所需的分隔斜杠。
 def _url(base: str, path: str) -> str:
     return f"{base}/{path.lstrip('/')}"
 
 
+# 目录接口兼容直接返回列表以及历史实现使用的对象包装。
+# 找不到目录列表时返回空集合，由调用者生成业务提示。
 def _extract_products(payload: Any) -> list[dict[str, Any]]:
     if isinstance(payload, list):
         return payload
@@ -32,10 +42,15 @@ def _extract_products(payload: Any) -> list[dict[str, Any]]:
     return []
 
 
+# 统一生成可用于表单选项值及下单请求的商品标识。
+# 早期商品服务可能采用 sku 字段作为同一用途。
 def _product_id(product: dict[str, Any]) -> str:
     return str(product.get("id") or product.get("sku") or product.get("product_id") or "")
 
 
+# 库存服务的数量字段有兼容写法。
+# 布尔值在 Python 看似数值，但不代表有效的库存数量。
+# 成功找到数值后按整数统计，便于与表单数量比较。
 def _stock(payload: dict[str, Any]) -> int | None:
     for key in ("available", "stock", "quantity", "inventory"):
         value = payload.get(key)
@@ -44,6 +59,9 @@ def _stock(payload: dict[str, Any]) -> int | None:
     return None
 
 
+# 发出实际 HTTP 请求，从 Kubernetes Service 访问其他微服务。
+# 请求超时或无法连接时，转换为适合网页和 API 响应的错误。
+# 保留上游 HTTP 状态，调用方据此判断是否尝试兼容路径。
 async def _get_json(url: str) -> tuple[int, Any]:
     async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
         try:
@@ -51,6 +69,9 @@ async def _get_json(url: str) -> tuple[int, Any]:
         except httpx.RequestError as exc:
             raise RuntimeError(f"无法连接上游服务：{exc}") from exc
     if not response.content:
+        # 服务端可能正常返回 HTTP 状态但不带响应体。
+        # 此时用空对象表示结果，供各业务调用方进一步校验。
+        # 非 JSON 正文视为上游数据格式异常并给出明确提示。
         return response.status_code, {}
     try:
         return response.status_code, response.json()
@@ -58,11 +79,15 @@ async def _get_json(url: str) -> tuple[int, Any]:
         raise RuntimeError("上游服务返回了无效的 JSON。") from exc
 
 
+# 优先访问当前接口约定，然后兼容早期目录路径。
+# 特定 404 或 405 允许尝试备用路径，其他错误直接反馈。
 async def _fetch_products() -> tuple[list[dict[str, Any]], str | None]:
     for path in ("api/products", "products"):
         try:
             status, payload = await _get_json(_url(PRODUCT_SERVICE_URL, path))
         except RuntimeError as exc:
+            # 连接异常意味着本次上游请求没有取得 HTTP 结果。
+            # 该诊断直接返回给页面，以区分断连与商品目录为空。
             return [], str(exc)
         if status == 200:
             products = _extract_products(payload)
@@ -70,16 +95,22 @@ async def _fetch_products() -> tuple[list[dict[str, Any]], str | None]:
                 return products, None
             return [], "商品服务没有返回预置商品。"
         if status not in (404, 405):
+            # 兼容路径查询成功却没有商品时保留明确的空目录诊断。
+            # 商品列表为空会使页面无法生成有效的商品选项。
             return [], f"商品服务返回 HTTP {status}。"
     return [], "商品服务接口不可用。"
 
 
 @app.get("/healthz")
+# 健康检查只表明订单进程已经可以响应 HTTP。
+# 下单路径仍会单独检查商品和库存依赖。
 def healthz():
     return {"status": "ok", "service": "order"}
 
 
 @app.get("/api/products")
+# JSON 商品列表复用订单页的真实上游读取。
+# 当上游失败时用 502 告知使用者检查依赖服务。
 async def list_products():
     products, error = await _fetch_products()
     if error:
@@ -88,6 +119,8 @@ async def list_products():
 
 
 @app.get("/", response_class=HTMLResponse)
+# 初始 HTML 页面会渲染商品服务提供的选项。
+# 读取失败也会渲染页面，并显示诊断供用户刷新重试。
 async def order_page(request: Request):
     products, error = await _fetch_products()
     return templates.TemplateResponse(
@@ -97,13 +130,22 @@ async def order_page(request: Request):
     )
 
 
+# 集中校验商品标识与数量，两个下单入口均沿用。
+# 确认商品存在之后才查询库存，避免为无效商品发起第二次调用。
+# 库存值来自库存服务，数量超过库存时返回 409 并附可用数量。
+# 有明确单价时计算模拟总价，供提交结果显示。
 async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, Any]]:
     product_id = product_id.strip()
+    # 先处理空商品标识与非正数量，避免无效的上游请求。
+    # 后续以同一个规范化商品 ID 访问两个不同服务。
     if not product_id:
         return 422, {"detail": "请选择商品。"}
     if quantity < 1:
         return 422, {"detail": "下单数量必须大于 0。"}
 
+    # 商品详情提供订单显示名称和金额所需的数据。
+    # 商品路由的 404 在兼容路径检查完成后转换为对应业务错误。
+    # HTTP 状态成功但载荷类型无效时，仍需检查后备路径。
     product_payload: dict[str, Any] | None = None
     for path in (f"api/products/{product_id}", f"products/{product_id}"):
         try:
@@ -113,6 +155,8 @@ async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, 
         if status == 200 and isinstance(payload, dict):
             product_payload = payload
             break
+        # 非兼容路径场景的上游错误保留 HTTP 状态作为诊断。
+        # 两个商品查询路径均找不到结果时返回找不到商品。
         if status not in (404, 405):
             return 502, {"detail": f"商品服务返回 HTTP {status}。"}
     if product_payload is None:
@@ -120,6 +164,9 @@ async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, 
 
     inventory_payload: dict[str, Any] | None = None
     inventory_error: str | None = None
+    # 库存查询与商品查询分别调用，并各自保留错误原因。
+    # 需要识别上游地址是否可达和库存数据本身不可用。
+    # 库存只由库存服务提供，订单服务根据返回值进行本次判断。
     for path in (f"api/inventory/{product_id}", f"inventory/{product_id}"):
         try:
             status, payload = await _get_json(_url(INVENTORY_SERVICE_URL, path))
@@ -134,8 +181,13 @@ async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, 
     if inventory_payload is None:
         return 502, {"detail": inventory_error or f"库存查询失败：商品 {product_id} 不存在。"}
 
+    # 库存信息格式异常需要提供上游错误提示。
+    # 可用值为零时仍进入正常数量比较。
+    # 库存不足返回请求数和库存数，便于页面提示可选数量。
     available = _stock(inventory_payload)
     if available is None:
+        # 商品存在和库存查询成功之后，仍须比较下单量。
+        # 边界情况可以用预置库存值本身和超出一件来验证。
         return 502, {"detail": "库存服务未返回有效库存数量。"}
     if quantity > available:
         return 409, {
@@ -143,6 +195,9 @@ async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, 
             "product_id": product_id,
             "requested": quantity,
             "available": available,
+        # 金额按商品价格乘以本次输入数量计算。
+        # 价格缺失时保留商品名称与数量，展示层可以按业务处理。
+        # 数量和金额属于模拟结果，响应无需写入数据库。
         }
 
     name = product_payload.get("name") or product_payload.get("title") or product_id
@@ -159,6 +214,9 @@ async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, 
 
 
 @app.post("/api/orders")
+# JSON 路由接受直接提供的商品 ID 或兼容 SKU。
+# 数量解析失败返回字段校验错误，再由客户端修改输入。
+# 订单成功或失败经过统一业务逻辑得到 HTTP 状态。
 async def create_order(payload: dict[str, Any]):
     product_id = str(payload.get("product_id") or payload.get("sku") or "")
     try:
@@ -170,6 +228,8 @@ async def create_order(payload: dict[str, Any]):
 
 
 @app.post("/order")
+# 页面路由接受 HTML 表单和 JSON 请求。
+# 提交后重新加载商品选项，让页面仍可继续下一轮操作。
 async def create_order_form(request: Request):
     content_type = request.headers.get("content-type", "")
     if "application/json" in content_type:
@@ -181,6 +241,9 @@ async def create_order_form(request: Request):
             quantity = 0
     else:
         form = await request.form()
+        # 表单整数解析失败时交给共用业务校验解释错误。
+        # 提交完成后重新读取商品列表，用户可以立即尝试下一笔。
+        # 结果和错误放入各自模板上下文字段，界面可独立展示。
         product_id = str(form.get("product_id") or "")
         try:
             quantity = int(form.get("quantity", 0))

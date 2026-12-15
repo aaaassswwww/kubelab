@@ -1,3 +1,6 @@
+# 本模块提供服务器端渲染的集群概览、应用列表和生命周期表单。
+# HTML 和 JSON 路由使用同一集群操作模块。
+# 页面将业务错误渲染为可读状态，供现场排障。
 from pathlib import Path
 from typing import Annotated
 
@@ -10,10 +13,15 @@ from app.cluster.operations import AppSpec, ClusterOperations
 from app.cluster.resources import API_ERRORS, LOCAL_ACCESS, ClusterError, api_error, connect
 
 
+# HTML 路由的默认响应类型使表单错误仍保留正常页面结构。
+# 模板路径从当前模块定位，可以在不同工作目录启动服务器。
 router = APIRouter(default_response_class=HTMLResponse)
 templates = Jinja2Templates(directory=Path(__file__).resolve().parents[1] / "templates")
 
 
+# 公共渲染入口保留导航高亮以及请求对象。
+# 业务错误状态码随 HTML 一起返回，前端可以识别失败。
+# 额外上下文传给模板，比如表单原始文本和操作结果。
 def page(request: Request, template: str, active: str, error: ClusterError | None = None, **context):
     return templates.TemplateResponse(
         request=request,
@@ -24,6 +32,8 @@ def page(request: Request, template: str, active: str, error: ClusterError | Non
 
 
 @router.get("/")
+# 首先读取节点，用来确认配置的 Kubernetes 集群可达。
+# 节点信息复用于概览计算，减少重复读取。
 def home(request: Request):
     try:
         with connect() as resources:
@@ -32,14 +42,20 @@ def home(request: Request):
             overview = operations.overview(nodes)
     except ClusterError as error:
         return page(request, "index.html", "overview", error)
+    # 后端把 Kubernetes API 错误转换成用户可识别的失败原因。
+    # 节点请求成功才计算就绪节点和 Pod 数。
     except API_ERRORS as error:
         return page(request, "index.html", "overview", api_error("读取集群概览", error))
     return page(request, "index.html", "overview", overview=overview, nodes=nodes)
 
 
 @router.get("/apps")
+# 列表每次请求重新读取集群，体现其他页面创建或删除应用后的结果。
+# 当命名空间尚未建立时，页面可以正常展示空列表。
 def ui_apps(request: Request):
     try:
+        # 连接作用域覆盖单次应用列表查询。
+        # 模板获得的是已转换的展示字段，而非 Kubernetes 客户端。
         with connect() as resources:
             applications = ClusterOperations(resources).apps()
     except ClusterError as error:
@@ -50,11 +66,16 @@ def ui_apps(request: Request):
 
 
 @router.get("/deploy")
+# GET 只准备表单初始值，部署写入交给下一次表单提交。
+# 镜像地址和端口由使用者根据待部署服务填写。
 def ui_new_app(request: Request):
     return page(request, "deploy.html", "deploy", fields={"replicas": 1})
 
 
 @router.post("/deploy")
+# 保留用户输入的原始类型与文本供失败后回填。
+# 先完成整数字段转换，再统一通过 AppSpec 验证。
+# 成功后跳转到详情，刷新只会重新读取状态。
 def ui_deploy(request: Request, name: str = Form(""), image: str = Form(""),
               container_port: str = Form(""), replicas: str = Form("")):
     fields = {"name": name, "image": image, "container_port": container_port, "replicas": replicas}
@@ -62,25 +83,36 @@ def ui_deploy(request: Request, name: str = Form(""), image: str = Form(""),
         port, count = int(container_port), int(replicas)
     except ValueError:
         error = ClusterError("容器端口和初始副本数均须填写为整数。", 422)
+        # 表单保留原始字段后即可带错误重新渲染。
+        # 这样填错端口时无需重新输入镜像和应用名。
         return page(request, "deploy.html", "deploy", error, fields=fields)
     try:
         spec = AppSpec(name, image, port, count)
+        # 业务参数验证通过后才获取 Kubernetes 客户端。
+        # API 接受部署请求后，控制器再异步准备工作负载。
         with connect() as resources:
             ClusterOperations(resources).create_app(spec)
     except ClusterError as error:
         return page(request, "deploy.html", "deploy", error, fields=fields)
     except API_ERRORS as error:
         return page(request, "deploy.html", "deploy", api_error("部署应用", error), fields=fields)
+    # 详情页通过查询参数显示刚接受部署请求的提示。
+    # 303 重定向将后续刷新转为 GET，避免重复提交写操作。
     url = request.url_for("ui_app_detail", name=name).include_query_params(created=1)
     return RedirectResponse(url, status_code=303)
 
 
 @router.get("/apps/{name}")
+# 详情主要展示应用与 Pod，HPA 查询允许单独失败。
+# 保留 HPA 错误状态可避免指标问题掩盖集群运行信息。
+# 普通访问使用 Service 注解判断，真正转发时后端会重检归属。
 def ui_app_detail(request: Request, name: str, created: str = ""):
     hpa = hpa_error = None
     try:
         with connect() as resources:
             application = ClusterOperations(resources).app(name)
+            # HPA 加载错误只影响详情页的伸缩面板。
+            # 应用主状态仍可供用户判断 Deployment、Service 和 Pod。
             try:
                 hpa = HpaController(resources).status(resources.deployment(name))
             except ClusterError as error:
@@ -91,21 +123,30 @@ def ui_app_detail(request: Request, name: str, created: str = ""):
         return page(request, "detail.html", "apps", error, name=name)
     except API_ERRORS as error:
         return page(request, "detail.html", "apps", api_error("读取应用详情", error), name=name)
+    # 页面先根据访问注解判断是否有资格显示入口。
+    # 相同入口还受到 Pod 就绪状态与转发服务检查约束。
     service = application["service"]
     can_open = bool(service and (service["access"] is None or service["access"] == LOCAL_ACCESS))
     return page(request, "detail.html", "apps", name=name, application=application, can_open=can_open,
                 created=created == "1", hpa=hpa, hpa_error=hpa_error)
 
 
+# 删除流程分为预览和实际执行。
+# 预览负责生成候选应用列表并保持集群只读。
+# 候选可以来自一行、选择多行或当前管理列表。
 @router.post("/apps/delete/review")
 def ui_review_delete(request: Request, names: Annotated[list[str] | None, Form()] = None,
                      single: str = Form(""), scope: str = Form("selected")):
+    # 全部清理候选来自当前应用列表，包含已归属平台的商城实例。
+    # 选择模式下使用表单提供的应用名，顺序与界面选择一致。
     try:
         if scope == "all":
             with connect() as resources:
                 names = [item["name"] for item in ClusterOperations(resources).apps()]
         elif single:
             names = [single]
+        # 列表去重后再判断是否有可操作对象。
+        # 确认页携带此处生成的名称，供使用者审核。
         names = list(dict.fromkeys(names or []))
         if not names:
             raise ClusterError("没有可清理的应用。" if scope == "all" else "请至少选择一个应用。", 422)
@@ -117,12 +158,19 @@ def ui_review_delete(request: Request, names: Annotated[list[str] | None, Form()
 
 
 @router.post("/apps/delete/execute")
+# 执行阶段需要明确确认和非空名称集合。
+# 由集群模块逐项重新读取和验证对象，预览只是快照。
+# 若后端连接失败，原候选列表仍可用于诊断和再次确认。
 def ui_delete(request: Request, names: Annotated[list[str] | None, Form()] = None,
               confirmed: str = Form("")):
     names = list(dict.fromkeys(names or []))
+    # 执行请求独立校验确认数据。
+    # 空名单和未确认名单都在发起删除前报告。
     if confirmed != "yes" or not names:
         return page(request, "delete.html", "apps", ClusterError("请先选择并确认要删除的应用。", 422))
     try:
+        # 执行阶段按名称逐个处理，以便由后端验证当前资源身份。
+        # 批次结束后显示全部处理结果，帮助用户判断哪些需要重试。
         with connect() as resources:
             results = ClusterOperations(resources).delete_apps(names)
     except ClusterError as error:

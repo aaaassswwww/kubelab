@@ -15,25 +15,38 @@ import venv
 
 ROOT = Path(__file__).resolve().parent.parent
 PLATFORM = ROOT / "platform"
+# 按脚本位置定位平台和商城目录，允许从任意目录调用。
+# 采样间隔与默认的 50 秒压测配套。
 METRICS = "deployment/metrics-server"
 RESOLUTION = "--metric-resolution=15s"
 
 
+# 首先打印实际命令以便复现失败步骤。
+# 需要解析的 JSON 用捕获模式，其余任务持续展示工具输出。
+# 外部命令传参保留路径分隔和空格边界。
+# 命令出错时由启动主流程打印具体的执行失败。
 def run(command: list[str], *, capture: bool = False, **kwargs) -> str:
     print(f"\n> {shlex.join(command)}", flush=True)
     result = subprocess.run(command, check=True, text=True, capture_output=capture, **kwargs)
     return result.stdout or ""
 
 
+# 先读取指标服务的原有参数，以保留插件所需的网络和认证配置。
+# 补丁只更新 metrics-server 容器的 args。
+# Deployment 完成滚动后等待聚合 API 可用。
 def configure_metrics(kubectl: list[str]) -> None:
     system = [*kubectl, "-n", "kube-system"]
     deployment = json.loads(run([*system, "get", METRICS, "-o", "json"], capture=True))
     container = next(
+        # 配置读取自实际指标服务 Deployment。
+        # 保留现有容器的入参，以兼容插件版本的附加选项。
         item for item in deployment["spec"]["template"]["spec"]["containers"]
         if item["name"] == "metrics-server"
     )
     previous = container.get("args") or []
     args = []
+    # 兼容两种参数拼写，以免留下两条不同的采样设置。
+    # 规范化后追加唯一的 15 秒采样参数。
     remaining = iter(previous)
     for arg in remaining:
         if arg == "--metric-resolution":
@@ -42,6 +55,9 @@ def configure_metrics(kubectl: list[str]) -> None:
             args.append(arg)
     args.append(RESOLUTION)
     if not (previous.count(RESOLUTION) == 1 and len(previous) == len(args)):
+        # 比较现有参数可避免不必要的指标服务滚动更新。
+        # 插件在控制器回报 API 可用后才能支持 HPA 资源指标。
+        # 两个阶段都有确定的等待期限，启动失败时可以读取命令输出。
         patch = {"spec": {"template": {"spec": {
             "containers": [{"name": container["name"], "args": args}],
         }}}}
@@ -50,22 +66,36 @@ def configure_metrics(kubectl: list[str]) -> None:
     run([*kubectl, "wait", "--for=condition=Available", "apiservice/v1beta1.metrics.k8s.io", "--timeout=120s"])
 
 
+# 实际运行 profile 与平台指定的 KUBELAB_KUBE_CONTEXT 一致。
+# 保留用户原 kubectl 当前上下文。
+# 镜像构建到 Minikube 内部，商城可以直接使用本地标签。
 def start(profile: str, port: int, driver: str | None) -> None:
     minikube = ["minikube", "-p", profile]
     kubectl = ["kubectl", "--context", profile]
     driver_args = [f"--driver={driver}"] if driver else []
+    # 把 Minikube 准备、指标配置和镜像构建按依赖顺序串联。
+    # 指标插件安装后读取实际 Deployment 来完成采样配置。
+    # 默认镜像标签与商城组件的配置保持一致。
     run([*minikube, "start", "--keep-context", *driver_args])
     run([*minikube, "addons", "enable", "metrics-server"])
     configure_metrics(kubectl)
+    # 指标服务可用后，再运行依赖同一集群的三次镜像构建。
+    # 依次为不同服务构建其约定标签。
     for service in ("product", "inventory", "order"):
         run([*minikube, "image", "build", "-t", f"kubelab/store-{service}:dev",
              str(ROOT / "examples" / "store" / service)])
 
+    # Windows 和 POSIX 的虚拟环境解释器位于不同路径。
+    # 已有环境会复用，并读取当前仓库的依赖声明。
+    # 服务器以前台运行，Ctrl+C 可关闭平台进程。
     environment = PLATFORM / ".venv"
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not python.is_file():
         venv.EnvBuilder(with_pip=True).create(environment)
     run([str(python), "-m", "pip", "install", "-r", "requirements.txt"], cwd=PLATFORM)
+    # 根据运行平台选择正确的环境内 Python。
+    # 依赖安装和 Uvicorn 共用这个解释器以及平台工作目录。
+    # KUBELAB_KUBE_CONTEXT 传给后台进程，避免使用现有项目的默认上下文。
     print(f"\nKubeLab → http://127.0.0.1:{port}/", flush=True)
     run(
         [str(python), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
@@ -77,6 +107,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--profile", default="kubelab-local", help="Minikube profile and kubeconfig context")
     parser.add_argument("--port", type=int, default=8000, help="Local HTTP port")
+    # 启动器暴露本机端口、集群 profile 与虚拟化驱动参数。
+    # 默认值适合新演示环境，其他端口可避开已启动实例。
     parser.add_argument("--driver", help="Minikube driver, e.g. docker")
     args = parser.parse_args()
     if sys.version_info < (3, 12):
@@ -84,9 +116,13 @@ def main() -> int:
     if not 1 <= args.port <= 65535:
         parser.error("--port must be between 1 and 65535")
     for command in ("minikube", "kubectl"):
+        # 平台需要兼容的 Python 版本才能正常加载依赖。
+        # 启动器提前输出版本提示，方便使用者找到正确解释器。
         if shutil.which(command) is None:
             parser.error(f"{command} was not found on PATH")
 
+    # 脚本检查 minikube 和 kubectl 是否可从 PATH 查找。
+    # 只有依赖满足才会尝试启动 Docker 或本地 Kubernetes 集群。
     try:
         start(args.profile, args.port, args.driver)
     except KeyboardInterrupt:
@@ -94,6 +130,8 @@ def main() -> int:
     except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:
         if isinstance(error, subprocess.CalledProcessError) and error.stderr:
             print(error.stderr.strip(), file=sys.stderr)
+        # 保留 subprocess 的 stderr，有助于识别插件或镜像构建失败。
+        # 失败返回非零退出码，调用脚本可以判断是否启动成功。
         print(f"KubeLab could not start: {error}", file=sys.stderr)
         return 1
     return 0
