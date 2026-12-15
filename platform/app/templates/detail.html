@@ -64,11 +64,12 @@
         <dl class="metrics">
           <div><dt>状态</dt><dd>{{ hpa.state }}</dd></div>
           {% if hpa.enabled %}
-            <div><dt>当前 CPU 使用率</dt><dd>{{ (hpa.cpu_utilization ~ '%') if hpa.cpu_utilization is not none else '暂不可用' }}</dd></div>
+            {% include "hpa_cpu_reading.html" %}
             <div><dt>CPU 目标使用率</dt><dd>{{ hpa.config.target_cpu }}%</dd></div>
             <div><dt>最小 / 最大副本</dt><dd>{{ hpa.config.min_replicas }} / {{ hpa.config.max_replicas }}</dd></div>
           {% endif %}
         </dl>
+        {% if hpa.enabled %}{% include "hpa_cpu_note.html" %}{% endif %}
         {% if hpa.hint %}<p class="muted mt-2 mb-0">{{ hpa.hint }}</p>{% endif %}
       {% endif %}
     </section>

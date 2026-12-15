@@ -58,6 +58,7 @@ if (refreshControl) {
     retrying: "正在重连…",
   };
   let stream = null;
+  let fallback = null;
   let connection = "connecting";
   let updatedAt = "";
   let refreshFailed = false;
@@ -131,11 +132,19 @@ if (refreshControl) {
       connection = "retrying";
       renderNote();
     });
+    fallback = window.setInterval(() => {
+      if (!document.hidden) {
+        void refreshStatus();
+        refreshLoad();
+      }
+    }, 15000);
   }
 
   function disconnectLive() {
     stream?.close();
     stream = null;
+    window.clearInterval(fallback);
+    fallback = null;
   }
 
   refreshControl.hidden = false;

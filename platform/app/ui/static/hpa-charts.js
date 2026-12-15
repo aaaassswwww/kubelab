@@ -6,7 +6,7 @@ const clock = new Intl.DateTimeFormat("zh-CN", {
 const compactNumber = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
 const cpuSeries = [
   { field: "target", color: "#9c5000", width: 1.5, dash: [6, 5], stepped: true },
-  { field: "cpu", color: "#155acb", width: 2.5, point: true },
+  { field: "cpu", color: "#155acb", width: 2.5, point: true, stepped: true },
 ];
 const replicaSeries = [
   { field: "current", color: "#6377a0", width: 4, stepped: true },

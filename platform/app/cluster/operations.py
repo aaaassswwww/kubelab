@@ -217,6 +217,7 @@ class ClusterOperations:
                     "template": {"metadata": {"labels": labels}, "spec": {"containers": [{
                         "name": "http", "image": spec.image, "imagePullPolicy": "IfNotPresent",
                         "ports": [{"name": "http", "containerPort": spec.container_port}],
+                        "readinessProbe": {"tcpSocket": {"port": "http"}, "periodSeconds": 2},
                         "resources": {"requests": {"cpu": CPU_REQUEST, "memory": MEMORY_REQUEST},
                                       "limits": {"cpu": CPU_LIMIT, "memory": MEMORY_LIMIT}},
                     }]}},

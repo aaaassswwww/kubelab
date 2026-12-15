@@ -47,6 +47,8 @@ class ClusterOperationsTests(unittest.TestCase):
         body = self.resources.apps.create_namespaced_deployment.call_args.args[1]
         self.assertEqual(body["spec"]["replicas"], 2)
         self.assertEqual(body["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"], "100m")
+        self.assertEqual(body["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]["tcpSocket"],
+                         {"port": "http"})
         service_body = self.resources.core.create_namespaced_service.call_args.args[1]
         self.assertEqual(service_body["metadata"]["annotations"]["kubelab.io/access"], "local")
         self.assertEqual(service_body["metadata"]["ownerReferences"][0]["uid"], "new-deployment-uid")

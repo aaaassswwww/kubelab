@@ -2,12 +2,12 @@
 
 在 KubeLab 一键部署商城后，等待商品 Pod 就绪。打开商品服务详情或 HPA 页面，点击「开始压力测试」。网页使用 16 并发持续 50 秒，期间可以点「停止压力测试」。集群中的指标、副本或负载任务发生变化时，页面会实时更新，也可以暂停推送。默认商品 HPA 范围为 1–4 个副本，CPU 目标为 50%。
 
-本机 Minikube 的 Metrics Server 采样间隔设为 15 秒，便于在 50 秒负载期间观察 CPU 变化和扩容。其他集群的页面显示会跟随其指标采样频率和 HPA 调和周期。
+[一键启动脚本](../README.md#本地运行平台)将演示集群的 Metrics Server 采样间隔设为 15 秒，便于在 50 秒负载期间观察 CPU 变化和扩容。其他集群的页面显示会跟随其指标采样频率和 HPA 调和周期。
 
 也可以从仓库根目录在 PowerShell 中运行同样的负载：
 
 ```powershell
-.\scripts\product-load.ps1 -Concurrency 16 -DurationSeconds 50
+.\scripts\product-load.ps1 -Context kubelab-local -Concurrency 16 -DurationSeconds 50
 ```
 
 两种入口都在 `kubelab` 命名空间创建临时 Job，复用商品服务的 Python 镜像，并通过商品 Service 的集群 DNS 地址向 `/api/products/p1` 建立独立 HTTP 连接。网页任务完成后会保留状态约两分钟，随后由 Kubernetes 清理。PowerShell 脚本打印请求统计后清理 Job，也可按 Ctrl+C 提前停止。
@@ -15,13 +15,13 @@
 在另一个 PowerShell 窗口观察 HPA，或在 KubeLab 打开商品服务的 HPA 页面查看 CPU 用量和副本数：
 
 ```powershell
-kubectl --context minikube -n kubelab get hpa store-product -w
+kubectl --context kubelab-local -n kubelab get hpa store-product -w
 ```
 
 多个副本就绪后，在负载运行期间查看请求日志。匹配带 `load_test` 标记的 HTTP 200，并确认至少两个不同 Pod 收到了请求：
 
 ```powershell
-kubectl --context minikube -n kubelab logs -l app.kubernetes.io/name=store-product --prefix --tail=100 |
+kubectl --context kubelab-local -n kubelab logs -l app.kubernetes.io/name=store-product --prefix --tail=100 |
     Select-String 'load_test=.*200 OK'
 ```
 

@@ -20,6 +20,18 @@ KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。�
 
 ## 本地运行平台
 
+安装 Python 3.12、Minikube、`kubectl` 和 Minikube 所用驱动。在仓库根目录执行一键启动脚本。
+
+```sh
+python scripts/start-local.py
+```
+
+脚本启动独立的 `kubelab-local` profile，配置 15 秒指标采样，构建商城镜像，安装 Python 依赖并在 `127.0.0.1:8000` 启动平台。macOS/Linux 可用 `python3`，Windows 可用 `py -3.12`。通过 `--profile`、`--driver` 和 `--port` 指定启动参数。按 Ctrl+C 退出后台，集群可用 `minikube -p kubelab-local stop` 停止。
+
+打开平台的「商城示例」部署三个服务。重新执行脚本后，已运行的商城 Pod 仍使用当前镜像。如需重建这些 Pod，先通过平台清理商城应用，再一键部署。
+
+### 手动启动
+
 在 `platform` 目录创建虚拟环境，安装依赖，然后启动：
 
 ```powershell
