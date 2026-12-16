@@ -14,7 +14,10 @@ class LoadReportTests(unittest.TestCase):
     def setUp(self):
         self.core = Mock()
         self.job = SimpleNamespace(
-            metadata=SimpleNamespace(uid="run-current", labels=JOB_LABELS, deletion_timestamp=None),
+            metadata=SimpleNamespace(
+                uid="run-current", labels=JOB_LABELS, deletion_timestamp=None,
+                owner_references=[SimpleNamespace(kind="Deployment", name="store-product", uid="product-current")],
+            ),
             status=SimpleNamespace(conditions=[SimpleNamespace(type="Complete", status="True")], active=0),
         )
         self.resources = SimpleNamespace(namespace="kubelab", batch=Mock(), core=self.core)
@@ -38,6 +41,7 @@ class LoadReportTests(unittest.TestCase):
         self.core.read_namespaced_pod_log.return_value = REPORT_PREFIX + json.dumps(self.summary) + "\n"
         state = self.controller.status(include_report=True)
         self.assertEqual(state["phase"], "completed")
+        self.assertEqual(state["deployment_uid"], "product-current")
         self.assertEqual(state["report"], {key: value for key, value in self.summary.items() if key != "version"})
         self.assertEqual(self.core.read_namespaced_pod_log.call_args.args, ("current-load", "kubelab"))
         self.assertEqual(self.core.list_namespaced_pod.call_args.kwargs["label_selector"],

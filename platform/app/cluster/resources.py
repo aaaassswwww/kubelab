@@ -138,6 +138,8 @@ class ManagedResources:
         self.context = context
         self.apps = client.AppsV1Api(api_client)
         self.core = client.CoreV1Api(api_client)
+        # EndpointSlice 表示 Service 发现的实际后端，与 Pod 列表状态分别读取。
+        self.discovery = client.DiscoveryV1Api(api_client)
         self.autoscaling = client.AutoscalingV2Api(api_client)
         self.batch = client.BatchV1Api(api_client)
         self.metrics = client.CustomObjectsApi(api_client)

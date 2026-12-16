@@ -1,0 +1,43 @@
+{% extends "layout.html" %}
+{% block title %}商城验收{% endblock %}
+{% block page_scripts %}
+  <script src="{{ url_for('static', path='store-acceptance.js') }}" defer></script>
+{% endblock %}
+{% block body %}
+  <a class="back-link" href="{{ url_for('automation_store') }}">返回商城示例</a>
+  <div data-store-acceptance="{{ url_for('store_acceptance_snapshot') }}">
+    <header class="page-header">
+      <div><h1>商城验收</h1><p role="status" data-acceptance-status>正在读取商城状态…</p></div>
+      <div class="actions">
+        <button type="button" class="btn btn-outline-secondary" data-acceptance-refresh>刷新状态</button>
+        <button type="button" class="btn btn-primary" data-acceptance-download disabled>导出 Markdown</button>
+      </div>
+    </header>
+    <section class="panel section-gap" aria-label="商城服务发现">
+      <h2>服务发现</h2>
+      <div class="table-responsive">
+        <table class="table align-middle mb-0">
+          <thead><tr>
+            <th scope="col">商城服务</th><th scope="col">集群内地址</th>
+            <th scope="col">就绪副本</th><th scope="col">就绪端点</th><th scope="col">诊断</th>
+          </tr></thead>
+          <tbody data-acceptance-services>
+            <tr><td colspan="5">等待集群响应</td></tr>
+          </tbody>
+        </table>
+      </div>
+    </section>
+    {% include "product_load.html" %}
+    <section class="panel section-gap" aria-label="商品伸缩观测">
+      <h2>商品伸缩观测</h2>
+      <p class="muted" data-acceptance-hpa-note>等待指标。</p>
+      <dl class="metrics">
+        <div><dt>CPU 目标</dt><dd data-acceptance-field="target">—</dd></div>
+        <div><dt>最近 CPU 利用率</dt><dd data-acceptance-field="cpu">—</dd></div>
+        <div><dt>首个就绪副本读数</dt><dd data-acceptance-field="first">—</dd></div>
+        <div><dt>观测峰值就绪副本</dt><dd data-acceptance-field="peak">—</dd></div>
+        <div><dt>最近就绪 / 期望副本</dt><dd data-acceptance-field="replicas">—</dd></div>
+      </dl>
+    </section>
+  </div>
+{% endblock %}

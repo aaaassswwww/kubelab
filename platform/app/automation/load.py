@@ -93,7 +93,15 @@ def _status(job: client.V1Job | None) -> dict:
         phase = "running"
     else:
         phase = "starting"
-    return {"phase": phase, "uid": job.metadata.uid, "detail": detail}
+    # 关联创建任务时的商品 Deployment，而不是按当前同名应用推断。
+    # 验收页只把同 UID 的 HPA 快照归到这次压测，重建应用后也能区分。
+    # 缺失 owner 信息时保留 Job 状态和请求结果。
+    target_uid = next(
+        (owner.uid for owner in job.metadata.owner_references or []
+         if owner.kind == "Deployment" and owner.name == PRODUCT_NAME),
+        None,
+    )
+    return {"phase": phase, "uid": job.metadata.uid, "detail": detail, "deployment_uid": target_uid}
 
 
 # 控制器只负责固定名称的网页 Job。

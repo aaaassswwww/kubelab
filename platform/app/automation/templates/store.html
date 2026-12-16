@@ -3,6 +3,7 @@
 {% block body %}
   <header class="page-header">
     <div><h1>商城示例</h1><p>部署商品、库存和订单服务，查看各服务的部署结果。</p></div>
+    <a class="btn btn-outline-primary" href="{{ url_for('automation_store_acceptance') }}">商城验收</a>
   </header>
   {% if error %}<p class="message error" role="alert">{{ error }}</p>{% endif %}
   {% if results and not error and results | selectattr('error') | list %}
