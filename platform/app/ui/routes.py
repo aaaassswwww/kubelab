@@ -107,6 +107,9 @@ def ui_deploy(request: Request, name: str = Form(""), image: str = Form(""),
 # 详情上下文把可单独失败的 HPA 和滚动状态分开读取。
 # 任一附加模块读取失败只影响对应面板。
 # 应用主状态仍可供用户判断 Deployment、Service 和 Pod。
+# 页面上的多个功能共用同一请求内的 Kubernetes 客户端。
+# 不同控制器的独立失败反馈使详情仍能展示其它资源。
+# 应用详情渲染前要组装表单默认值和各控制器状态。
 def _detail_context(resources, name: str) -> dict:
     deployment = resources.deployment(name)
     application = ClusterOperations(resources).app(name)
@@ -117,6 +120,8 @@ def _detail_context(resources, name: str) -> dict:
         hpa_error = str(error)
     except API_ERRORS as error:
         hpa_error = str(api_error("读取 HPA", error))
+    # 手动伸缩会检查现有 HPA，面板可能表示正在使用自动伸缩。
+    # HPA 和手动伸缩各有提示，管理员可以看到提交受限的实际原因。
     scale = scale_error = None
     try:
         scale = ScaleController(resources).status(deployment)
@@ -125,6 +130,8 @@ def _detail_context(resources, name: str) -> dict:
     except API_ERRORS as error:
         scale_error = str(api_error("读取副本伸缩状态", error))
     rollout = rollout_error = None
+    # 策略读取为独立操作，已有发布状态仍可随事件更新。
+    # 加载成功的策略值会为表单提供当前值。
     policy = policy_error = None
     controller = RolloutController(resources)
     try:
@@ -154,6 +161,9 @@ def _detail_context(resources, name: str) -> dict:
 # 正常详情页与滚动操作失败回显共用同一套读取和渲染流程。
 # 业务错误保留状态码，并保留用户刚提交的镜像文本便于修改。
 # 重新读取集群失败时仍渲染错误页，不让错误处理本身再次抛出异常。
+# 表单动作失败时保留最初的业务错误，同时尽量取得最新状态。
+# 正常详情与失败后的详情采用同一套访问权限和页面入口判断。
+# 保留用户提交的参数可以减少因网络冲突而重复填写。
 def _render_detail(request: Request, name: str, *, error: ClusterError | None = None,
                    image_field: str | None = None, replicas_field: str | None = None,
                    policy_fields: dict[str, str] | None = None, notice: str | None = None):
@@ -165,10 +175,14 @@ def _render_detail(request: Request, name: str, *, error: ClusterError | None = 
         error = error or load_error
     except API_ERRORS as load_error:
         error = error or api_error("读取应用详情", load_error)
+    # 打开详情时默认填入工作负载当前镜像。
+    # 用户提交失败后的输入优先显示，便于在原值上继续修改。
     if image_field is None and context.get("application"):
         image_field = context["application"].get("image") or ""
     if replicas_field is None and context.get("scale"):
         replicas_field = str(context["scale"].desired_replicas)
+    # 发布策略页面以文本表单呈现整数或百分比。
+    # 统一的策略对象负责在提交时归一化为 Kubernetes 可接受的值。
     if policy_fields is None and context.get("policy"):
         policy = context["policy"]
         policy_fields = {
@@ -187,6 +201,8 @@ def _render_detail(request: Request, name: str, *, error: ClusterError | None = 
 def ui_app_detail(request: Request, name: str, created: str = "", updated: str = "",
                   restarted: str = "", rolled_back: str = "", scaled: str = "",
                   policy_saved: str = ""):
+    # 通知由已完成的表单提交跳转产生。
+    # 详情页下一次读取的集群状态可能仍在等待控制器同步。
     notice = None
     if created == "1":
         notice = "Deployment 和 Service 已创建。可刷新此页查看 Pod 是否就绪。"
@@ -206,6 +222,8 @@ def ui_app_detail(request: Request, name: str, created: str = "", updated: str =
 @router.post("/apps/{name}/image")
 # 滚动更新只提交主容器镜像，校验失败时保留输入内容回到详情表单。
 # 成功后 303 重定向，刷新浏览器不会重复提交补丁。
+# Deployment 和镜像身份都要由应用层校验。
+# 页面先回报提交结果，发布完成由随后的详情状态确认。
 def ui_update_image(request: Request, name: str, image: str = Form("")):
     try:
         with connect() as resources:

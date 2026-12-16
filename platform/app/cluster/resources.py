@@ -76,6 +76,10 @@ def managed_labels(name: str) -> dict[str, str]:
 
 # Pod 模板携带 Prometheus 抓取注解，由集群内服务发现读取。
 # 端口来自实际容器监听端口，应用若未提供 /metrics 仅影响该采集目标。
+# 三个抓取注解放在 Pod 模板，变化会随下一次 Deployment 发布生效。
+# 抓取使用容器提供的 HTTP 端口，可以直接观察每个 Pod。
+# Prometheus 从 Pod 的元数据发现抓取地址和路径。
+# 没有暴露指标的镜像会在目标页面反映为抓取失败。
 def scrape_annotations(port: int) -> dict[str, str]:
     return {
         SCRAPE_ANNOTATION: "true",

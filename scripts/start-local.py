@@ -35,6 +35,9 @@ def run(command: list[str], *, capture: bool = False, **kwargs) -> str:
 # 先读取指标服务的原有参数，以保留插件所需的网络和认证配置。
 # 补丁只更新 metrics-server 容器的 args。
 # Deployment 完成滚动后等待聚合 API 可用。
+# 这里准备的是用于 HPA 的 Metrics Server。
+# Prometheus 的历史数据采集另走监控部署流程。
+# 等待 metrics.k8s.io API 可用可以避免平台一开始读到空指标。
 def configure_metrics(kubectl: list[str]) -> None:
     system = [*kubectl, "-n", "kube-system"]
     deployment = json.loads(run([*system, "get", METRICS, "-o", "json"], capture=True))
@@ -87,13 +90,34 @@ def start(profile: str, port: int, driver: str | None, skip_observability: bool)
         run([*minikube, "image", "build", "-t", f"kubelab/store-{service}:dev",
              str(ROOT / "examples" / "store" / service)])
 
-    # 部署 Prometheus 与 Grafana；本机访问继续由独立脚本按需转发。
+    # 监控组件与商城的核心启动条件独立。
+    # 保留终端诊断，并向本次启动的监控页面传递受限长度的错误。
+    # 一次后续成功启动会清空上次启动环境里的诊断。
+    # 支持显式跳过监控安装，例如已在另一个终端完成部署。
+    # 失败诊断供本次启动使用，新的启动会重新判断状态。
+    monitoring_error = ""
     if not skip_observability:
-        run([sys.executable, str(OBSERVABILITY), "--context", profile, "--deploy-only"])
+        try:
+            # 只捕获可选监控部署的子进程输出，以便在后台进程环境中带上诊断。
+            # 集群启动和镜像构建继续实时打印原命令输出。
+            output = run([sys.executable, str(OBSERVABILITY), "--context", profile, "--deploy-only"], capture=True)
+            if output:
+                print(output, end="", flush=True)
+        except (OSError, subprocess.SubprocessError) as error:
+            if isinstance(error, subprocess.CalledProcessError) and error.stdout:
+                print(error.stdout, end="", flush=True)
+            # 优先呈现部署工具给出的 stderr。
+            # 子进程还未启动时改用系统错误信息。
+            # 完整诊断写入终端，页面保留末尾的错误详情。
+            detail = (getattr(error, "stderr", None) or str(error)).strip()
+            monitoring_error = detail[-1000:]
+            print(f"监控组件部署未完成，继续启动 KubeLab。\n{detail}", file=sys.stderr, flush=True)
 
     # Windows 和 POSIX 的虚拟环境解释器位于不同路径。
     # 已有环境会复用，并读取当前仓库的依赖声明。
     # 服务器以前台运行，Ctrl+C 可关闭平台进程。
+    # 兼容已准备好依赖的演示环境和首次运行。
+    # 前面的监控异常不影响解释器和平台依赖设置。
     environment = PLATFORM / ".venv"
     python = environment / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
     if not python.is_file():
@@ -110,7 +134,10 @@ def start(profile: str, port: int, driver: str | None, skip_observability: bool)
         )
     run(
         [str(python), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
-        cwd=PLATFORM, env={**os.environ, "KUBELAB_KUBE_CONTEXT": profile},
+        cwd=PLATFORM, env={
+            **os.environ, "KUBELAB_KUBE_CONTEXT": profile,
+            "KUBELAB_OBSERVABILITY_STARTUP_ERROR": monitoring_error,
+        },
     )
 
 

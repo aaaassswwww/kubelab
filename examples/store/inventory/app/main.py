@@ -25,6 +25,8 @@ def healthz():
 
 
 @app.get("/metrics", include_in_schema=False)
+# 库存服务的抓取入口与商品、订单保持一致。
+# 相同的抓取配置可用于访问三个服务。
 def metrics():
     return metrics_response()
 
@@ -32,6 +34,8 @@ def metrics():
 # 订单服务从 available 字段提取实际数量。
 # 零库存是合法可用值，未知商品由不存在的键区分。
 @app.get("/api/inventory/{product_id}")
+# 库存业务指标区分已知商品与未找到的查询。
+# 记录查询结果使订单页缺货提示可与上游故障区分。
 async def get_inventory(product_id: str):
     # STOCK.get 的缺失值与数量零具有不同语义。
     # 使用商品 ID 与 available 构成跨服务接口契约。
