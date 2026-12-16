@@ -50,6 +50,15 @@
 
 设计说明见 [滚动更新与回滚设计](../../../docs/rolling-update.md)。
 
+## 手动调整副本数与配置发布策略
+
+1. 在未启用 HPA 的应用详情页「手动调整副本数」填写目标副本数并提交，平台只修改 Deployment 期望副本数，镜像、Service 和资源规格保持不变。
+2. 应用已由 HPA 管理时，该面板会显示 HPA 名称和提示，不提供提交表单；如需手动伸缩，请先移除对应 HPA。
+3. 在「滚动发布策略」面板查看当前策略类型和参数，在「配置发布策略」表单修改 `maxSurge`、`maxUnavailable`、`minReadySeconds`、`progressDeadlineSeconds` 并保存。
+4. `maxSurge` 和 `maxUnavailable` 支持非负整数或 0–100% 百分比，且不能同时为 0；`progressDeadlineSeconds` 必须大于 `minReadySeconds`。非 RollingUpdate 策略只展示，不支持在此编辑。
+
+设计说明见 [手动副本伸缩设计](../../../docs/manual-scaling.md) 和 [滚动发布策略设计](../../../docs/rollout-strategy.md)。
+
 ## 查看监控看板与 Grafana 指标
 
 1. 使用 `python scripts/start-local.py` 启动时，监控清单会自动部署到 `monitoring` 命名空间。手动启动平台时，在仓库根目录执行 `python scripts/start-observability.py --context minikube --deploy-only` 部署组件。

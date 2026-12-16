@@ -72,7 +72,7 @@ def replica_set(number, image, *, owner_uid="dep-uid", ready=0, desired=0, cause
 class RolloutControllerTests(unittest.TestCase):
     def setUp(self):
         self.resources = SimpleNamespace(namespace="kubelab", apps=Mock())
-        self.list_sets = self.resources.apps.list_namespaced_replica_sets
+        self.list_sets = self.resources.apps.list_namespaced_replica_set
         self.list_sets.return_value = SimpleNamespace(items=[])
         self.controller = RolloutController(self.resources)
 

@@ -55,6 +55,20 @@ class PortForwarderTests(unittest.TestCase):
         first.terminate.assert_called_once()
 
     @patch("app.automation.access.subprocess.Popen")
+    def test_open_restarts_forward_when_rollout_generation_changes(self, popen):
+        first, second = Mock(), Mock()
+        for process, port in ((first, 43210), (second, 43211)):
+            process.stdout = io.StringIO(f"Forwarding from 127.0.0.1:{port} -> 8000\n")
+            process.poll.return_value = None
+        popen.side_effect = [first, second]
+
+        self.deployment.metadata.generation = 1
+        self.assertEqual(self.forwarder.open(self.resources, "demo"), "http://127.0.0.1:43210/")
+        self.deployment.metadata.generation = 2
+        self.assertEqual(self.forwarder.open(self.resources, "demo"), "http://127.0.0.1:43211/")
+        first.terminate.assert_called_once()
+
+    @patch("app.automation.access.subprocess.Popen")
     def test_kubectl_failure_produces_an_error_instead_of_an_address(self, popen):
         process = popen.return_value
         process.stdout = io.StringIO("error: unable to forward port because pod is not running\n")
