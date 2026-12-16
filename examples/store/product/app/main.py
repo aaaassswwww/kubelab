@@ -4,8 +4,19 @@
 import os
 
 from fastapi import FastAPI, HTTPException, Response
+from prometheus_client import Counter
+
+from app.metrics import metrics_response, setup_metrics
 
 app = FastAPI(title="KubeLab Product Service")
+# Prometheus HTTP 指标服务名与 Kubernetes Deployment 名称一致。
+setup_metrics(app, "store-product")
+# 成功查询次数按已知商品 ID 归类，未知商品不会进入此计数器。
+PRODUCT_VIEWS = Counter(
+    "kubelab_product_views_total",
+    "Successful product detail lookups.",
+    ("product_id",),
+)
 
 # Pod 名由 Kubernetes 注入，容器不需要查询集群 API。
 # 普通商品查询保持相同响应，只有压测请求会标注应答副本。
@@ -28,6 +39,11 @@ def healthz():
     return {"status": "ok", "service": "product"}
 
 
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return metrics_response()
+
+
 @app.get("/api/products")
 async def list_products():
     return list(PRODUCTS.values())
@@ -40,6 +56,7 @@ async def get_product(product_id: str, response: Response, load_test: str | None
     product = PRODUCTS.get(product_id)
     if product is None:
         raise HTTPException(status_code=404, detail="商品不存在。")
+    PRODUCT_VIEWS.labels(product_id=product_id).inc()
     # 统计的副本身份与真正返回 HTTP 200 的商品 Pod 一致。
     # 查不到商品时保留原有错误语义，压测也不会把错误计入 Pod 成功数。
     if POD_NAME and load_test:

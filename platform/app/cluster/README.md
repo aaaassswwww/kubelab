@@ -22,7 +22,7 @@
 {"name":"demo","image":"nginx:stable","container_port":80,"replicas":1}
 ```
 
-普通应用默认标记为本机可访问。平台创建 `ClusterIP` Service，组员 3 的访问模块负责按标记建立本机访问入口。创建成功表示 Kubernetes 已接受资源，Pod 达到 Ready 需要继续查看状态。
+普通应用默认标记为本机可访问。平台创建 `ClusterIP` Service，组员 3 的访问模块负责按标记建立本机访问入口。创建成功表示 Kubernetes 已接受资源，Pod 达到 Ready 需要继续查看状态。新创建的 Deployment Pod 模板包含 `prometheus.io/scrape=true`、`prometheus.io/port=<容器端口>` 和 `prometheus.io/path=/metrics` 注解，供 Prometheus 自动发现；详见[可观测性设计](../../../docs/observability.md)。
 
 批量删除返回每个应用的结果。若某个 Service 或 HPA 删除失败，该应用的 Deployment 会保留，便于重试。删除前核对资源标签及指向该 Deployment 的归属关系；不会删除无归属标识的同名资源。商城一键部署继续复用 `resources.py` 中的基础接口。
 

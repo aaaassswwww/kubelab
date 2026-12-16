@@ -19,6 +19,7 @@ PLATFORM = ROOT / "platform"
 # 采样间隔与默认的 50 秒压测配套。
 METRICS = "deployment/metrics-server"
 RESOLUTION = "--metric-resolution=15s"
+OBSERVABILITY = ROOT / "scripts" / "start-observability.py"
 
 
 # 首先打印实际命令以便复现失败步骤。
@@ -69,7 +70,8 @@ def configure_metrics(kubectl: list[str]) -> None:
 # 实际运行 profile 与平台指定的 KUBELAB_KUBE_CONTEXT 一致。
 # 保留用户原 kubectl 当前上下文。
 # 镜像构建到 Minikube 内部，商城可以直接使用本地标签。
-def start(profile: str, port: int, driver: str | None) -> None:
+# 监控组件由独立脚本部署，跳过参数用于离线环境。
+def start(profile: str, port: int, driver: str | None, skip_observability: bool) -> None:
     minikube = ["minikube", "-p", profile]
     kubectl = ["kubectl", "--context", profile]
     driver_args = [f"--driver={driver}"] if driver else []
@@ -85,6 +87,10 @@ def start(profile: str, port: int, driver: str | None) -> None:
         run([*minikube, "image", "build", "-t", f"kubelab/store-{service}:dev",
              str(ROOT / "examples" / "store" / service)])
 
+    # 部署 Prometheus 与 Grafana；本机访问继续由独立脚本按需转发。
+    if not skip_observability:
+        run([sys.executable, str(OBSERVABILITY), "--context", profile, "--deploy-only"])
+
     # Windows 和 POSIX 的虚拟环境解释器位于不同路径。
     # 已有环境会复用，并读取当前仓库的依赖声明。
     # 服务器以前台运行，Ctrl+C 可关闭平台进程。
@@ -97,6 +103,11 @@ def start(profile: str, port: int, driver: str | None) -> None:
     # 依赖安装和 Uvicorn 共用这个解释器以及平台工作目录。
     # KUBELAB_KUBE_CONTEXT 传给后台进程，避免使用现有项目的默认上下文。
     print(f"\nKubeLab → http://127.0.0.1:{port}/", flush=True)
+    if not skip_observability:
+        print(
+            f"Grafana 看板 → 在另一个终端运行 python scripts/start-observability.py --context {profile}",
+            flush=True,
+        )
     run(
         [str(python), "-m", "uvicorn", "app.main:app", "--host", "127.0.0.1", "--port", str(port)],
         cwd=PLATFORM, env={**os.environ, "KUBELAB_KUBE_CONTEXT": profile},
@@ -110,6 +121,10 @@ def main() -> int:
     # 启动器暴露本机端口、集群 profile 与虚拟化驱动参数。
     # 默认值适合新演示环境，其他端口可避开已启动实例。
     parser.add_argument("--driver", help="Minikube driver, e.g. docker")
+    parser.add_argument(
+        "--skip-observability", action="store_true",
+        help="Skip deploying Prometheus and Grafana",
+    )
     args = parser.parse_args()
     if sys.version_info < (3, 12):
         parser.error("Python 3.12 or newer is required")
@@ -124,7 +139,7 @@ def main() -> int:
     # 脚本检查 minikube 和 kubectl 是否可从 PATH 查找。
     # 只有依赖满足才会尝试启动 Docker 或本地 Kubernetes 集群。
     try:
-        start(args.profile, args.port, args.driver)
+        start(args.profile, args.port, args.driver, args.skip_observability)
     except KeyboardInterrupt:
         return 130
     except (OSError, ValueError, KeyError, StopIteration, subprocess.SubprocessError) as error:

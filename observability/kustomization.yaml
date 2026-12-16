@@ -1,0 +1,19 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: monitoring
+resources:
+  - manifests/namespace.yaml
+  - manifests/rbac.yaml
+  - manifests/prometheus.yaml
+  - manifests/grafana.yaml
+configMapGenerator:
+  - name: prometheus-config
+    files:
+      - prometheus.yml=config/prometheus.yml
+  - name: grafana-provisioning
+    files:
+      - grafana-datasources.yml=config/grafana-datasources.yml
+      - grafana-dashboards.yml=config/grafana-dashboards.yml
+  - name: grafana-dashboards
+    files:
+      - kubelab-overview.json=dashboards/kubelab-overview.json

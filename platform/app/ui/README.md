@@ -59,6 +59,16 @@
 
 设计说明见 [手动副本伸缩设计](../../../docs/manual-scaling.md) 和 [滚动发布策略设计](../../../docs/rollout-strategy.md)。
 
+## 查看监控看板与 Grafana 指标
+
+1. 使用 `python scripts/start-local.py` 启动时，监控清单会自动部署到 `monitoring` 命名空间。手动启动平台时，在仓库根目录执行 `python scripts/start-observability.py --context minikube --deploy-only` 部署组件。
+2. 在另一个终端执行 `python scripts/start-observability.py --context minikube`，保持端口转发运行。浏览器打开 `http://127.0.0.1:3000/`，进入 `KubeLab` 文件夹中的「KubeLab 商城可观测性总览」看板；`http://127.0.0.1:9090/` 可在 `Status → Targets` 查看 `kubelab-apps` 采集目标。
+3. 在平台左侧点击「监控看板」，可查看 Prometheus 与 Grafana 在集群中的部署和就绪状态，以及本机访问说明；页面顶部按钮可直接打开两个服务。
+4. 部署商城后分别打开商品、库存、订单服务的 `/metrics` 原始指标。在订单页面提交成功或库存不足的订单，并在商品页面启动压力测试，观察看板中的总请求速率、5xx 错误率、P95/P99 延迟、各服务与各 Pod 请求曲线、在途请求、订单结果、商品查询和上游调用面板。
+5. 升级前已部署的商城 Pod 若缺少 `prometheus.io/*` 注解，看板不会出现对应数据；在应用管理中清理商城应用后重新一键部署即可。
+
+设计说明见 [可观测性设计与计划](../../../docs/observability.md)。
+
 ## 删除演示资源
 
 在「应用管理」点击单行「删除」，或勾选多行后点「删除所选」。使用「清理全部」时，确认页列出平台管理的全部待删应用。提交前检查名称和数量。提交后在结果页查看各应用的处理结果，资源彻底退出可能需要片刻。
@@ -73,6 +83,9 @@
 | 没有「打开应用」入口 | 查看 Service 的访问方式和就绪副本数。商品和库存服务使用集群内访问，订单服务就绪后可从本机打开。 |
 | CPU 指标暂不可用 | 确认 Metrics Server 已就绪，等待新 Pod 获得首批指标，再查看 HPA。 |
 | 实时更新显示「正在重连」 | 确认后台和集群仍在运行，也可点「刷新状态」读取一次。 |
+| 监控看板页面显示未部署 | 执行 `python scripts/start-observability.py --context <上下文> --deploy-only`，或重新运行 `start-local.py`（不要加 `--skip-observability`）。 |
+| Grafana 无法打开 | 确认 `start-observability.py` 仍在运行、本机端口未被占用；可用 `--grafana-port` 指定其他端口并设置 `KUBELAB_GRAFANA_URL`。 |
+| Prometheus 目标显示 DOWN | 确认商城 Pod 已重新部署并带有 `prometheus.io/scrape=true` 注解，且服务镜像已重新构建包含 `/metrics`。 |
 
 ## 开发维护
 

@@ -21,6 +21,7 @@ from app.cluster.resources import (
     deployment_owner,
     managed_labels,
     require_same_deployment,
+    scrape_annotations,
 )
 
 
@@ -151,7 +152,8 @@ class StoreDeployer:
                     # 订单在启动时就能通过容器环境取得商品和库存 Service 的 URL。
                     # 同一容器端口名用于探针和端口列表。
                     "template": {
-                        "metadata": {"labels": labels},
+                        # 商城 Pod 暴露 /metrics，模板注解供 Prometheus 发现。
+                        "metadata": {"labels": labels, "annotations": scrape_annotations(STORE_PORT)},
                         "spec": {"containers": [{
                             "name": "http",
                             "image": component.image,

@@ -18,7 +18,8 @@
         ('overview', 'home', '集群概览'),
         ('apps', 'ui_apps', '应用管理'),
         ('deploy', 'ui_new_app', '部署应用'),
-        ('store', 'automation_store', '商城示例')
+        ('store', 'automation_store', '商城示例'),
+        ('observability', 'observability_page', '监控看板')
       ] %}
         <a href="{{ url_for(endpoint) }}"{% if active == key %} aria-current="page"{% endif %}>{{ label }}</a>
       {% endfor %}

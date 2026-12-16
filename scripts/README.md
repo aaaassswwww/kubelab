@@ -1,5 +1,17 @@
 # 演示脚本
 
+`start-observability.py` 用于部署 Prometheus 与 Grafana 并转发本机端口：
+
+```sh
+# 部署或刷新清单并等待就绪（start-local.py 默认自动执行）
+python scripts/start-observability.py --context kubelab-local --deploy-only
+
+# 部署后保持端口转发，Ctrl+C 结束
+python scripts/start-observability.py --context kubelab-local
+```
+
+默认本机 Grafana 为 `http://127.0.0.1:3000/`、Prometheus 为 `http://127.0.0.1:9090/`，可用 `--grafana-port`、`--prometheus-port` 修改。看板说明见[可观测性设计](../docs/observability.md)。
+
 在 KubeLab 一键部署商城后，等待商品 Pod 就绪。打开商品服务详情或 HPA 页面，点击「开始压力测试」。网页使用 16 并发持续 50 秒，期间可以点「停止压力测试」。集群中的指标、副本或负载任务发生变化时，页面会实时更新，也可以暂停推送。默认商品 HPA 范围为 1–4 个副本，CPU 目标为 50%。
 
 [一键启动脚本](../README.md#本地运行平台)将演示集群的 Metrics Server 采样间隔设为 15 秒，便于在 50 秒负载期间观察 CPU 变化和扩容。其他集群的页面显示会跟随其指标采样频率和 HPA 调和周期。

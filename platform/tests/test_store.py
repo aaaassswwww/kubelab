@@ -66,6 +66,13 @@ class StoreDeployerTests(unittest.TestCase):
             "name": "KUBELAB_POD_NAME", "valueFrom": {"fieldRef": {"fieldPath": "metadata.name"}},
         }])
         self.assertEqual(inventory_spec["containers"][0]["env"], [])
+        for call in self.resources.ensure_deployment.call_args_list[:3]:
+            template = call.args[0]["spec"]["template"]
+            self.assertEqual(template["metadata"]["annotations"], {
+                "prometheus.io/scrape": "true",
+                "prometheus.io/port": "8000",
+                "prometheus.io/path": "/metrics",
+            })
         hpa.assert_not_called()
         originals = self.deployments.copy()
 
