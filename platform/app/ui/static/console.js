@@ -222,7 +222,7 @@ if (loadPanel) {
     }));
   }
 
-  function renderLoad() {
+  function renderLoad(action = null) {
     const active = ["starting", "running"].includes(job?.phase);
     start.disabled = actionPending || !job || active || job.phase === "stopping";
     stop.disabled = actionPending || !active;
@@ -231,6 +231,7 @@ if (loadPanel) {
       : "暂时无法读取压力测试状态。";
     if (!actionPending && status.textContent !== message) status.textContent = message;
     renderReport();
+    loadPanel.dispatchEvent(new CustomEvent("kubelab-load-state", { detail: { job, action } }));
   }
 
   async function requestLoad(options) {
@@ -272,18 +273,20 @@ if (loadPanel) {
     error.hidden = true;
     status.textContent = action === "start" ? "正在提交压力测试…" : "正在停止压力测试…";
     renderLoad();
+    let accepted = null;
     try {
       job = await requestLoad({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ action, uid: job?.uid ?? "" }),
       });
+      accepted = action;
     } catch (failure) {
       error.textContent = failure.message;
       error.hidden = false;
     } finally {
       actionPending = false;
-      renderLoad();
+      renderLoad(accepted);
       void refreshLoad();
     }
   }

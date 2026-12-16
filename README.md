@@ -10,7 +10,7 @@ KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。�
 | --- | --- | --- |
 | `platform/app/ui/`、`platform/app/templates/` | 组员 1 | 平台页面、表单和页面交互 |
 | `platform/app/cluster/` | 组员 2 | 集群连接、Deployment、Service、Pod 和节点的基础操作、删除、滚动更新、手动副本伸缩及发布策略配置 |
-| `platform/app/automation/` | 组员 3 | HPA、一键部署商城、失败重试和应用访问入口 |
+| `platform/app/automation/` | 组员 3 | HPA、一键部署商城、失败重试、应用访问入口和商城验收报告 |
 | `platform/app/observability/`、`observability/` | 可观测性扩展 | 平台监控页面、Prometheus/Grafana 清单与看板 |
 | `examples/store/product/`、`examples/store/inventory/` | 组员 4 | 商品与库存服务及镜像 |
 | `examples/store/order/` | 组员 5 | 订单服务、跨服务调用和简易下单页面 |
@@ -55,6 +55,8 @@ python -m uvicorn app.main:app --reload --port 8000
 浏览器打开 `http://127.0.0.1:8000/`，健康检查地址为 `/healthz`。Linux/macOS 可将虚拟环境激活命令改为 `source .venv/bin/activate`。
 
 在 Minikube 上演示 HPA 和商城前，请先启动集群、开启指标服务并构建三个镜像。步骤和联调接口见[自动化模块说明](platform/app/automation/README.md)。
+
+在「商城示例 → 商城验收」可以检查三个 Service 的就绪端点，运行商品压测、观察 HPA，并导出 Markdown 验收报告。操作和字段口径见[商城验收报告](docs/store-acceptance.md)。
 
 ## 本地运行商城服务
 

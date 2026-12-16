@@ -7,11 +7,12 @@ from pathlib import Path
 from typing import Literal
 
 from fastapi import APIRouter, Form, HTTPException, Request
-from fastapi.responses import HTMLResponse, RedirectResponse, StreamingResponse
+from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.templating import Jinja2Templates
 from pydantic import BaseModel
 
 from app.automation.access import PortForwarder
+from app.automation.acceptance import snapshot
 from app.automation.hpa import MAX_INT32, HpaConfig, HpaController
 from app.automation.live import app_events
 from app.automation.load import ProductLoad
@@ -45,7 +46,7 @@ templates = Jinja2Templates(directory=[BASE_DIR / "templates", BASE_DIR.parent /
 # 出错页面保留业务状态码，以便实时刷新区别出异常响应。
 # 附加 context 包含表单字段与可部分显示的结果。
 def page(request: Request, template: str, error: ClusterError | None = None, **context):
-    active = "store" if template == "store.html" else "apps"
+    active = "store" if template in {"store.html", "store_acceptance.html"} else "apps"
     return templates.TemplateResponse(
         request=request, name=template, status_code=error.status_code if error else 200,
         context={"active": active, "error": str(error) if error else None, "max_int32": MAX_INT32, **context},
@@ -148,6 +149,28 @@ def automation_store(request: Request):
     # 首次显示只计算配置项，GET 保持只读。
     # 用户按下一键部署或重试之后才执行写入。
     return page(request, "store.html", components=store_components())
+
+
+# 页面先加载结构，再通过快照接口按需读取集群，连接故障时仍能打开。
+@router.get("/store/acceptance", response_class=HTMLResponse)
+def automation_store_acceptance(request: Request):
+    return page(request, "store_acceptance.html")
+
+
+# 快照 GET 保持只读，现有压测入口继续管理 Job 的启动和停止。
+# 使用 no-store，浏览器刷新时读取正在变化的控制器状态。
+@router.get("/store/acceptance/snapshot")
+def store_acceptance_snapshot():
+    try:
+        with connect() as resources:
+            result = snapshot(resources)
+    except ClusterError as error:
+        # 集群连接失败时保留错误码，前端可显示上次成功的快照。
+        raise HTTPException(error.status_code, str(error)) from error
+    except API_ERRORS as error:
+        mapped = api_error("读取商城验收快照", error)
+        raise HTTPException(mapped.status_code, str(mapped)) from error
+    return JSONResponse(result, headers={"Cache-Control": "no-store"})
 
 
 @router.post("/store", response_class=HTMLResponse)
