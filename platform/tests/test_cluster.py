@@ -46,6 +46,11 @@ class ClusterOperationsTests(unittest.TestCase):
 
         body = self.resources.apps.create_namespaced_deployment.call_args.args[1]
         self.assertEqual(body["spec"]["replicas"], 2)
+        self.assertEqual(body["spec"]["template"]["metadata"]["annotations"], {
+            "prometheus.io/scrape": "true",
+            "prometheus.io/port": "8080",
+            "prometheus.io/path": "/metrics",
+        })
         self.assertEqual(body["spec"]["template"]["spec"]["containers"][0]["resources"]["requests"]["cpu"], "100m")
         self.assertEqual(body["spec"]["template"]["spec"]["containers"][0]["readinessProbe"]["tcpSocket"],
                          {"port": "http"})

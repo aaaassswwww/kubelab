@@ -31,6 +31,7 @@ from app.cluster.resources import (
     managed_labels,
     require_managed,
     require_same_deployment,
+    scrape_annotations,
 )
 
 # 普通应用名需要同时满足资源名称和标签值的限制。
@@ -297,7 +298,10 @@ class ClusterOperations:
                 "spec": {
                     "replicas": spec.replicas,
                     "selector": {"matchLabels": labels},
-                    "template": {"metadata": {"labels": labels}, "spec": {"containers": [{
+                    # Pod 模板注解让 Prometheus 自动发现该应用并访问 /metrics。
+                    # 镜像是否真正暴露指标端点由应用自身决定。
+                    "template": {"metadata": {"labels": labels, "annotations": scrape_annotations(spec.container_port)},
+                                 "spec": {"containers": [{
                         "name": "http", "image": spec.image, "imagePullPolicy": "IfNotPresent",
                         "ports": [{"name": "http", "containerPort": spec.container_port}],
                         # 普通 HTTP 应用可以选择任意 URL 路径，因此用 TCP 探针检查端口。

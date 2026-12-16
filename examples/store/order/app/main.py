@@ -3,14 +3,45 @@
 # 集群内名称由部署模块注入；独立运行时使用本机端口。
 import os
 from pathlib import Path
+import time
 from typing import Any
 
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
 from fastapi.templating import Jinja2Templates
+from prometheus_client import Counter, Histogram
+
+from app.metrics import LATENCY_BUCKETS, metrics_response, setup_metrics
 
 app = FastAPI(title="KubeLab Order Service")
+setup_metrics(app, "store-order")
+
+# 下单结果按 HTTP 状态归类，页面的每个下单请求只统计一次。
+ORDER_REQUESTS = Counter(
+    "kubelab_order_requests_total",
+    "Order requests by outcome.",
+    ("outcome",),
+)
+# 上游调用指标用于观察订单对商品和库存服务的依赖。
+UPSTREAM_REQUESTS = Counter(
+    "kubelab_order_upstream_requests_total",
+    "Outbound requests made by the order service.",
+    ("target", "outcome"),
+)
+UPSTREAM_DURATION = Histogram(
+    "kubelab_order_upstream_request_duration_seconds",
+    "Outbound request latency from the order service in seconds.",
+    ("target",),
+    buckets=LATENCY_BUCKETS,
+)
+ORDER_OUTCOMES = {
+    200: "success",
+    404: "not_found",
+    409: "insufficient_stock",
+    422: "invalid",
+    502: "upstream_error",
+}
 
 # 订单模板通过当前模块路径定位。
 # 本机三个服务可用不同端口，集群则由环境变量注入 DNS 名称。
@@ -59,15 +90,36 @@ def _stock(payload: dict[str, Any]) -> int | None:
     return None
 
 
+# 根据已配置的上游基础地址推断目标名称。
+# 未知地址归类为 other，避免任意 URL 进入指标标签。
+def _upstream_target(url: str) -> str:
+    if url.startswith(f"{PRODUCT_SERVICE_URL}/"):
+        return "product"
+    if url.startswith(f"{INVENTORY_SERVICE_URL}/"):
+        return "inventory"
+    return "other"
+
+
+# 每次真实上游请求都记录目标、结果和耗时。
+# 业务失败不影响观测，调用失败时结果记为 error。
+def _record_upstream(target: str, outcome: str, started: float) -> None:
+    UPSTREAM_REQUESTS.labels(target=target, outcome=outcome).inc()
+    UPSTREAM_DURATION.labels(target=target).observe(time.perf_counter() - started)
+
+
 # 发出实际 HTTP 请求，从 Kubernetes Service 访问其他微服务。
 # 请求超时或无法连接时，转换为适合网页和 API 响应的错误。
 # 保留上游 HTTP 状态，调用方据此判断是否尝试兼容路径。
 async def _get_json(url: str) -> tuple[int, Any]:
+    target = _upstream_target(url)
+    started = time.perf_counter()
     async with httpx.AsyncClient(timeout=REQUEST_TIMEOUT) as client:
         try:
             response = await client.get(url)
         except httpx.RequestError as exc:
+            _record_upstream(target, "error", started)
             raise RuntimeError(f"无法连接上游服务：{exc}") from exc
+    _record_upstream(target, str(response.status_code), started)
     if not response.content:
         # 服务端可能正常返回 HTTP 状态但不带响应体。
         # 此时用空对象表示结果，供各业务调用方进一步校验。
@@ -108,6 +160,11 @@ def healthz():
     return {"status": "ok", "service": "order"}
 
 
+@app.get("/metrics", include_in_schema=False)
+def metrics():
+    return metrics_response()
+
+
 @app.get("/api/products")
 # JSON 商品列表复用订单页的真实上游读取。
 # 当上游失败时用 502 告知使用者检查依赖服务。
@@ -130,11 +187,19 @@ async def order_page(request: Request):
     )
 
 
+# 统一记录两个下单入口的结果分类后再返回原始业务响应。
+# 未映射的状态码归入 error，保持指标标签有界。
+async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, Any]]:
+    status, result = await _create_order_result(product_id, quantity)
+    ORDER_REQUESTS.labels(outcome=ORDER_OUTCOMES.get(status, "error")).inc()
+    return status, result
+
+
 # 集中校验商品标识与数量，两个下单入口均沿用。
 # 确认商品存在之后才查询库存，避免为无效商品发起第二次调用。
 # 库存值来自库存服务，数量超过库存时返回 409 并附可用数量。
 # 有明确单价时计算模拟总价，供提交结果显示。
-async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, Any]]:
+async def _create_order_result(product_id: str, quantity: int) -> tuple[int, dict[str, Any]]:
     product_id = product_id.strip()
     # 先处理空商品标识与非正数量，避免无效的上游请求。
     # 后续以同一个规范化商品 ID 访问两个不同服务。

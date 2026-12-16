@@ -2,7 +2,7 @@
 
 KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。本仓库包含平台代码，以及商品、订单、库存三个商城示例服务。
 
-平台首页展示集群状态，管理后台支持部署、查看、访问和清理应用，也提供 CPU HPA 配置、应用镜像滚动更新与版本回滚、商城一键部署。页面操作见[管理后台操作说明](platform/app/ui/README.md)，程序调用见[集群 JSON 接口](platform/app/cluster/README.md)，滚动更新设计见[滚动更新与版本回滚](docs/rolling-update.md)。
+平台首页展示集群状态，管理后台支持部署、查看、访问和清理应用，也提供 CPU HPA 配置、应用镜像滚动更新与版本回滚、商城一键部署以及 Prometheus 指标和 Grafana 看板。页面操作见[管理后台操作说明](platform/app/ui/README.md)，程序调用见[集群 JSON 接口](platform/app/cluster/README.md)，滚动更新设计见[滚动更新与版本回滚](docs/rolling-update.md)，可观测性设计见[可观测性（Prometheus 指标与 Grafana 看板）](docs/observability.md)。
 
 ## 目录
 
@@ -11,6 +11,7 @@ KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。�
 | `platform/app/ui/`、`platform/app/templates/` | 组员 1 | 平台页面、表单和页面交互 |
 | `platform/app/cluster/` | 组员 2 | 集群连接、Deployment、Service、Pod 和节点的基础操作、删除及滚动更新 |
 | `platform/app/automation/` | 组员 3 | HPA、一键部署商城、失败重试和应用访问入口 |
+| `platform/app/observability/`、`observability/` | 可观测性扩展 | 平台监控页面、Prometheus/Grafana 清单与看板 |
 | `examples/store/product/`、`examples/store/inventory/` | 组员 4 | 商品与库存服务及镜像 |
 | `examples/store/order/` | 组员 5 | 订单服务、跨服务调用和简易下单页面 |
 | `scripts/` | 组员 4 | 商品服务的演示负载脚本 |
@@ -26,9 +27,17 @@ KubeLab 是面向本地 Minikube 的轻量级 Kubernetes 应用管理平台。�
 python scripts/start-local.py
 ```
 
-脚本启动独立的 `kubelab-local` profile，配置 15 秒指标采样，构建商城镜像，安装 Python 依赖并在 `127.0.0.1:8000` 启动平台。macOS/Linux 可用 `python3`，Windows 可用 `py -3.12`。通过 `--profile`、`--driver` 和 `--port` 指定启动参数。按 Ctrl+C 退出后台，集群可用 `minikube -p kubelab-local stop` 停止。
+脚本启动独立的 `kubelab-local` profile，配置 15 秒指标采样，构建商城镜像，部署 `monitoring` 命名空间中的 Prometheus 与 Grafana，安装 Python 依赖并在 `127.0.0.1:8000` 启动平台。macOS/Linux 可用 `python3`，Windows 可用 `py -3.12`。通过 `--profile`、`--driver` 和 `--port` 指定启动参数；离线环境可加 `--skip-observability` 跳过监控组件部署。按 Ctrl+C 退出后台，集群可用 `minikube -p kubelab-local stop` 停止。
 
-打开平台的「商城示例」部署三个服务。重新执行脚本后，已运行的商城 Pod 仍使用当前镜像。如需重建这些 Pod，先通过平台清理商城应用，再一键部署。
+打开平台的「商城示例」部署三个服务。重新执行脚本后，已运行的商城 Pod 仍使用当前镜像。如需重建这些 Pod，先通过平台清理商城应用，再一键部署。升级前已部署的商城 Pod 需要清理并重新一键部署，才会带上 Prometheus 抓取注解。
+
+需要查看看板时，在另一个终端运行以下命令部署或刷新监控清单并建立本机端口转发，然后打开 `http://127.0.0.1:3000/` 进入「KubeLab 商城可观测性总览」：
+
+```sh
+python scripts/start-observability.py --context kubelab-local
+```
+
+也可以从平台左侧「监控看板」查看组件状态和访问说明。监控清单位于 `observability/`，可使用 `kubectl apply -k observability/` 部署。
 
 ### 手动启动
 

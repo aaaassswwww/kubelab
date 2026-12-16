@@ -23,3 +23,7 @@
 | 订单 | `store-order` | `kubelab/store-order:dev` | 本机浏览器 |
 
 三个服务在 `kubelab` 命名空间使用 `8000/TCP`。容器通过 `0.0.0.0:8000` 提供 HTTP，请保留 `GET /healthz` 作为就绪探针。平台向订单容器注入 `PRODUCT_SERVICE_URL=http://store-product:8000` 和 `INVENTORY_SERVICE_URL=http://store-inventory:8000`。订单服务将业务路径拼接在对应地址之后。
+
+## 可观测性约定
+
+三个商城服务均提供 `GET /metrics`，以 Prometheus 文本格式暴露指标，依赖 `prometheus-client`。平台创建普通应用和商城 Deployment 时会在 Pod 模板写入 `prometheus.io/scrape=true`、`prometheus.io/port=<容器端口>` 和 `prometheus.io/path=/metrics` 注解。指标名称、标签与 Grafana 看板见[可观测性设计](observability.md)。

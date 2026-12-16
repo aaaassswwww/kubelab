@@ -28,6 +28,12 @@ PART_OF = "app.kubernetes.io/part-of"
 ACCESS_ANNOTATION = "kubelab.io/access"
 LOCAL_ACCESS = "local"
 INTERNAL_ACCESS = "internal"
+# Prometheus 使用标准注解发现需要抓取的 Pod。
+# 平台创建的工作负载统一写入，端口和路径随部署参数确定。
+SCRAPE_ANNOTATION = "prometheus.io/scrape"
+SCRAPE_PORT_ANNOTATION = "prometheus.io/port"
+SCRAPE_PATH_ANNOTATION = "prometheus.io/path"
+METRICS_PATH = "/metrics"
 CPU_REQUEST = "100m"
 REQUEST_TIMEOUT = (3, 5)
 API_ERRORS = (ApiException, HTTPError)
@@ -66,6 +72,16 @@ def api_error(action: str, error: Exception) -> ClusterError:
 # 即使两种资源同名，应用标签仍可用来检查关联是否一致。
 def managed_labels(name: str) -> dict[str, str]:
     return {MANAGED_BY: MANAGER, APP_NAME: name}
+
+
+# Pod 模板携带 Prometheus 抓取注解，由集群内服务发现读取。
+# 端口来自实际容器监听端口，应用若未提供 /metrics 仅影响该采集目标。
+def scrape_annotations(port: int) -> dict[str, str]:
+    return {
+        SCRAPE_ANNOTATION: "true",
+        SCRAPE_PORT_ANNOTATION: str(port),
+        SCRAPE_PATH_ANNOTATION: METRICS_PATH,
+    }
 
 
 # 读、改、删前都检查资源归属。

@@ -27,4 +27,6 @@ minikube image build -t kubelab/store-order:dev examples/store/order
 - Service 的 `kubelab.io/access` 注解支持 `local` 和 `internal`。省略注解时默认提供本机访问。`local` 服务须配置单个 TCP 端口，访问入口在 Pod 就绪后通过 `kubectl port-forward` 绑定 `127.0.0.1`。转发终止时可再点入口重连，平台退出时会结束转发进程。
 - 页面可用 `request.url_for("automation_hpa", name=应用名)` 和 `request.url_for("automation_open_app", name=应用名)` 复用应用入口。商城入口路由名为 `automation_store`。资源读取、归属判断和连接在 `app.cluster.resources` 中，CPU HPA 和商城部署流程在 `app.automation` 中。
 
+商城 Deployment 的 Pod 模板带有 `prometheus.io/scrape=true`、`prometheus.io/port=8000`、`prometheus.io/path=/metrics` 抓取注解，三个服务均暴露 `/metrics`。升级前已存在的商城 Deployment 在重试部署时不会覆盖模板，需要先清理后重新部署才能被 Prometheus 自动发现。监控组件部署与 Grafana 看板见[可观测性设计](../../../docs/observability.md)。
+
 在安装了平台依赖的环境中，从 `platform/` 执行 `python -m unittest discover -s tests -v` 运行模块的回归测试。
