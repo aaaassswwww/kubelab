@@ -30,6 +30,9 @@ class ScaleStatus:
     hint: str | None = None
 
 
+# 手动入口将伸缩动作限定为目标 Deployment 的副本字段。
+# 控制器负责把 spec 的期望数量转化为 Pod 的增减。
+# 当前、就绪和可用数量可在页面上随集群进度更新。
 class ScaleController:
     def __init__(self, resources: ManagedResources):
         self.resources = resources
@@ -38,9 +41,13 @@ class ScaleController:
     # 因此列出命名空间中的 HPA 并按 scaleTargetRef 判断，而不只看同名对象。
     # 返回名称用于错误信息和页面提示；读取失败交给调用方处理。
     def _hpa_name(self, deployment) -> str | None:
+        # HPA 可以使用不同名称，但仍会写入同一个 Deployment 的规模子资源。
+        # 如集群无法返回列表，调用方需要报告失败并让用户重新检查。
         autoscalers = self.resources.autoscaling.list_namespaced_horizontal_pod_autoscaler(
             self.resources.namespace, _request_timeout=REQUEST_TIMEOUT,
         )
+        # 空 HPA 集合代表当前可以考虑由用户设定副本。
+        # 无法解析目标的 HPA 无法明确关联到本次应用。
         for hpa in getattr(autoscalers, "items", None) or []:
             spec = getattr(hpa, "spec", None)
             target = getattr(spec, "scale_target_ref", None) if spec else None
@@ -51,12 +58,16 @@ class ScaleController:
     @staticmethod
     # Kubernetes 未设置 spec.replicas 时默认期望 1 个副本。
     # 比较相同副本数和展示状态使用同一口径。
+    # 显式值来自 Deployment 对象的期望字段，与状态副本不同。
+    # 保留 API 返回的零值便于显示集群外部调整后的当前配置。
     def _desired_replicas(deployment) -> int:
         replicas = deployment.spec.replicas if deployment.spec else None
         return replicas if replicas is not None else 1
 
     # 读取状态前同样校验资源归属，避免展示外部同名 Deployment 的信息。
     # 检测 HPA 时返回可读提示，页面据此隐藏提交表单。
+    # 此入口只读，详情面板可与 HPA 状态独立显示。
+    # 暂无控制器快照时，实际副本用零表示尚未观测到实例。
     def status(self, deployment) -> ScaleStatus:
         require_managed(deployment, "Deployment")
         hpa_name = self._hpa_name(deployment)
@@ -73,6 +84,8 @@ class ScaleController:
     # 只补丁 Deployment 的期望副本数，由 Deployment 控制器处理 Pod 创建或回收。
     # 先校验参数与 HPA 冲突，再检查是否与当前副本数相同，避免无意义写入。
     # 拒绝布尔值，Python 中 bool 是 int 的子类，不能当作副本数。
+    # 页面可提前禁用写入，但提交时仍要重新核对运行时状态。
+    # API 的资源版本可防止从旧页面覆盖后来发生的 Deployment 修改。
     def scale(self, deployment, replicas: int) -> None:
         require_managed(deployment, "Deployment")
         if type(replicas) is not int or not 1 <= replicas <= MAX_REPLICAS:
@@ -82,6 +95,8 @@ class ScaleController:
             raise ClusterError(f"应用由 HPA {hpa_name} 管理副本数，请先移除 HPA 再手动伸缩。", 409)
         if replicas == self._desired_replicas(deployment):
             raise ClusterError(f"期望副本数已是 {replicas}。", 422)
+        # 使用最新读取到的对象构造最小补丁。
+        # 副本更新被接受后，调度和就绪需要由控制器异步完成。
         self.resources.apps.patch_namespaced_deployment(
             deployment.metadata.name, self.resources.namespace,
             {

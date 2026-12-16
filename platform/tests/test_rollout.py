@@ -103,6 +103,10 @@ class RolloutControllerTests(unittest.TestCase):
             (ready_status(ready_replicas=0, available_replicas=0), "等待 Pod 就绪"),
             (None, "等待控制器同步"),
             (ready_status(observed_generation=1), "等待控制器同步"),
+            (ready_status(observed_generation=1, conditions=[
+                SimpleNamespace(type="Progressing", status="False", message="previous generation failed"),
+                SimpleNamespace(type="ReplicaFailure", status="True", message="previous replica error"),
+            ]), "等待控制器同步"),
             (ready_status(conditions=[SimpleNamespace(type="Progressing", status="False",
                                                       message="progress deadline exceeded")]),
              "更新失败"),

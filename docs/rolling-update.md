@@ -63,9 +63,9 @@
 
 滚动状态判定顺序：
 
-1. Deployment 的 `Progressing=False` 或 `ReplicaFailure=True` 条件 → `更新失败`，提示取条件消息；
-2. `spec.paused=True` → `已暂停`；
-3. 尚无状态或 `status.observedGeneration < metadata.generation` → `等待控制器同步`；
+1. `spec.paused=True` 时显示「已暂停」。
+2. 控制器还未观察到当前一代配置时显示「等待控制器同步」。
+3. 当前一代配置的 `Progressing=False` 或 `ReplicaFailure=True` 时显示「更新失败」，并附 Kubernetes 的条件消息。
 4. `updatedReplicas == replicas == availableReplicas == spec.replicas` → `已稳定`；
 5. `updatedReplicas < spec.replicas` 或 `replicas > updatedReplicas` → `滚动更新中`；
 6. 其它（新版本副本已创建但尚未全部就绪/可用）→ `等待 Pod 就绪`。

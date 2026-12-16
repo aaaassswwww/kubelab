@@ -1,12 +1,15 @@
+from contextlib import nullcontext
 import json
 from pathlib import Path
 from types import SimpleNamespace
 import unittest
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import yaml
+from fastapi.testclient import TestClient
 from kubernetes.client.exceptions import ApiException
 
+from app.main import app
 from app.observability.status import MONITORING_NAMESPACE, ObservabilityController
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -89,6 +92,21 @@ class ObservabilityStatusTests(unittest.TestCase):
         self.resources.core.read_namespace.side_effect = ApiException(status=403)
         with self.assertRaises(ApiException):
             self.controller.status()
+
+    def test_page_hides_startup_diagnostic_after_monitoring_recovers(self):
+        self.resources.core.read_namespace.side_effect = missing
+        with TestClient(app) as client, \
+                patch("app.observability.routes.connect", return_value=nullcontext(self.resources)), \
+                patch.dict("os.environ", KUBELAB_OBSERVABILITY_STARTUP_ERROR="<Grafana> 未就绪"):
+            response = client.get("/observability")
+            self.assertEqual(response.status_code, 200)
+            self.assertIn("&lt;Grafana&gt; 未就绪", response.text)
+            self.resources.core.read_namespace.side_effect = None
+            self.resources.apps.read_namespaced_deployment.return_value = deployment()
+            recovered = client.get("/observability")
+            self.assertEqual(recovered.status_code, 200)
+            self.assertIn("监控组件已部署并就绪", recovered.text)
+            self.assertNotIn("本次启动未能完成监控部署", recovered.text)
 
 
 class ObservabilityAssetTests(unittest.TestCase):

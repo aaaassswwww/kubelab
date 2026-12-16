@@ -92,6 +92,8 @@ def _stock(payload: dict[str, Any]) -> int | None:
 
 # 根据已配置的上游基础地址推断目标名称。
 # 未知地址归类为 other，避免任意 URL 进入指标标签。
+# 归类只采用商品和库存两种上游，地址变动不会增加标签。
+# 组合请求中的重试仍属于同一个上游类别。
 def _upstream_target(url: str) -> str:
     if url.startswith(f"{PRODUCT_SERVICE_URL}/"):
         return "product"
@@ -102,6 +104,8 @@ def _upstream_target(url: str) -> str:
 
 # 每次真实上游请求都记录目标、结果和耗时。
 # 业务失败不影响观测，调用失败时结果记为 error。
+# 上游请求的错误和耗时可用于定位订单页的依赖问题。
+# 这里采用同一次调用的起始时刻计算耗时，便于跨分支核对。
 def _record_upstream(target: str, outcome: str, started: float) -> None:
     UPSTREAM_REQUESTS.labels(target=target, outcome=outcome).inc()
     UPSTREAM_DURATION.labels(target=target).observe(time.perf_counter() - started)
@@ -110,6 +114,8 @@ def _record_upstream(target: str, outcome: str, started: float) -> None:
 # 发出实际 HTTP 请求，从 Kubernetes Service 访问其他微服务。
 # 请求超时或无法连接时，转换为适合网页和 API 响应的错误。
 # 保留上游 HTTP 状态，调用方据此判断是否尝试兼容路径。
+# 标记以真正发出的上游请求为单位，页面和 JSON 接口共享统计。
+# 上游指标与下单结果采用不同统计口径。
 async def _get_json(url: str) -> tuple[int, Any]:
     target = _upstream_target(url)
     started = time.perf_counter()
@@ -161,6 +167,8 @@ def healthz():
 
 
 @app.get("/metrics", include_in_schema=False)
+# 统一导出 HTTP 指标、下单结果和上游调用数据。
+# 抓取请求由父模块排除在业务请求计数之外。
 def metrics():
     return metrics_response()
 
@@ -189,6 +197,8 @@ async def order_page(request: Request):
 
 # 统一记录两个下单入口的结果分类后再返回原始业务响应。
 # 未映射的状态码归入 error，保持指标标签有界。
+# 记录的是业务操作结论，库存不足与上游不可用可分别观察。
+# 入口处复用业务结果，避免 HTML 与 JSON 重复记录同一订单。
 async def _create_order(product_id: str, quantity: int) -> tuple[int, dict[str, Any]]:
     status, result = await _create_order_result(product_id, quantity)
     ORDER_REQUESTS.labels(outcome=ORDER_OUTCOMES.get(status, "error")).inc()

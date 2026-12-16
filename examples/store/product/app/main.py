@@ -40,6 +40,8 @@ def healthz():
 
 
 @app.get("/metrics", include_in_schema=False)
+# 商品请求可在看板上分别按路由、Pod 和商品维度观察。
+# 请求进入旧镜像时，平台需等待镜像升级后才能发现这个端点。
 def metrics():
     return metrics_response()
 
@@ -52,6 +54,8 @@ async def list_products():
 # 单商品路由接受路径中的商品标识。
 # 未知商品给订单服务可识别的 404 状态。
 @app.get("/api/products/{product_id}")
+# 压测响应中的 Pod 名是某一次请求实际到达的副本标识。
+# Prometheus 观察的是多个抓取周期中的统计，与单轮压测报告互补。
 async def get_product(product_id: str, response: Response, load_test: str | None = None):
     product = PRODUCTS.get(product_id)
     if product is None:
